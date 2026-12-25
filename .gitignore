@@ -8,7 +8,10 @@
 !/CHANGELOG.md
 !/CONTRIBUTING.md
 !/SECURITY.md
-!/config.py
+!/accountsweeper.py
+!/config_finder.py
+!/config_jdm.py
+!/utils.py
 !/find_accounts.py
 !/enrich_with_jdm.py
 !/tests/

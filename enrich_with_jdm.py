@@ -46,12 +46,14 @@ from urllib.parse import urlsplit
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 from urllib.error import URLError
 
-from config import (
-    DOMAIN_PATTERN, EMAIL_PATTERN, DOMAIN_SPLIT_PATTERN, DIFFICULTY,
-    JDM_SHARED_DOMAINS as SHARED, PUBLIC_SUFFIXES, JDM_COLUMN_ORDER, ordered_columns,
-    JDM_OUTPUT_COLUMNS, JDM_EXCLUDE_COLUMNS, select_columns,
-    JDM_PREFERRED_LANGUAGE, JDM_AUTO_DOWNLOAD, JDM_DATABASE_URL, JDM_DOWNLOAD_TIMEOUT_SECONDS, JDM_DOWNLOAD_LIMIT_BYTES,
+from config_jdm import (
+    EMAIL_PATTERN, DOMAIN_SPLIT_PATTERN, DIFFICULTY,
+    JDM_SHARED_DOMAINS as SHARED, PUBLIC_SUFFIXES, JDM_COLUMN_ORDER,
+    JDM_OUTPUT_COLUMNS, JDM_EXCLUDE_COLUMNS,
+    JDM_PREFERRED_LANGUAGE, JDM_AUTO_DOWNLOAD, JDM_DATABASE_URL, JDM_DOWNLOAD_TIMEOUT_SECONDS, JDM_DOWNLOAD_LIMIT_BYTES, JDM_DATABASE_PATH, JDM_OUTPUT_DIRECTORY,
 )
+
+from utils import DOMAIN_PATTERN, ordered_columns, select_columns
 
 VERSION = "0.5.0"
 DOMAIN_RE = re.compile(DOMAIN_PATTERN)
@@ -148,7 +150,7 @@ def download_jdm():
     """Download only public JDM JSON, without transmitting local CSV data."""
     if not is_official_url(JDM_DATABASE_URL):
         raise ValueError("JDM_DATABASE_URL must point to the official HTTPS JSON file.")
-    if not isinstance(JDM_DOWNLOAD_LIMIT_BYTES, int) or JDM_DOWNLOAD_LIMIT_BYTES <= 0:
+    if not isinstance(JDM_DOWNLOAD_LIMIT_BYTES, JDM_DATABASE_PATH, JDM_OUTPUT_DIRECTORY, int) or JDM_DOWNLOAD_LIMIT_BYTES <= 0:
         raise ValueError("JDM_DOWNLOAD_LIMIT_BYTES must be positive.")
     request = Request(JDM_DATABASE_URL, headers={
         "User-Agent": "AccountCleanup-JDM/0.5.0", "Accept": "application/json, text/plain",
@@ -525,42 +527,46 @@ def selftest():
         print("shared domains, missing matches, safe URLs, instructions, formula protection,")
         print("column selection, refresh, original values, mocked download and overwrite protection.")
 
-def main():
-    """Parse CLI options and write only new CSV files."""
+def main(argv=None):
+    """Parse CLI options and run the JustDeleteMe enrichment."""
     parser=argparse.ArgumentParser(description=__doc__.split("MIT License")[0],formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("csv",nargs="*",type=Path,help="One or more AccountSweeper CSV exports")
-    parser.add_argument("--database",type=Path,default=Path("data/justdeleteme.json"),help="Local JDM JSON file (default: data/justdeleteme.json)")
-    parser.add_argument("--output",type=Path,default=Path("results_jdm"),help="Directory for new CSV exports (default: results_jdm)")
+    parser.add_argument("--database",type=Path,default=JDM_DATABASE_PATH,help=f"Local JDM JSON file (default: {JDM_DATABASE_PATH})")
+    parser.add_argument("--output",type=Path,default=JDM_OUTPUT_DIRECTORY,help=f"Directory for new CSV exports (default: {JDM_OUTPUT_DIRECTORY})")
     parser.add_argument("--refresh",action="store_true",help="Recompute only existing generated JDM columns")
     parser.add_argument("--offline",action="store_true",help="No network download; a local JDM JSON file is required")
     parser.add_argument("--selftest",action="store_true",help="Run tests using synthetic data and mocked downloads")
-    args=parser.parse_args()
+    args=parser.parse_args(argv)
     if args.selftest:
         selftest()
         return 0
     if not args.csv:
         parser.error("Provide at least one CSV file or use --selftest.")
+    return run_enrichment(args.csv, args.output, args.database, offline=args.offline, refresh=args.refresh)
+
+def run_enrichment(sources, output=JDM_OUTPUT_DIRECTORY, database=JDM_DATABASE_PATH, *, offline=False, refresh=False):
+    """Enrich existing CSV files locally and write only new outputs."""
     os.umask(0o077)
     try:
-        if any(not src.expanduser().is_file() for src in args.csv):
+        if not sources or any(not src.expanduser().is_file() for src in sources):
             raise ValueError("At least one input CSV file is missing.")
-        db=args.database.expanduser()
-        downloaded = ensure_database(db,offline=args.offline)
+        db=database.expanduser()
+        downloaded = ensure_database(db,offline=offline)
         idx,records,skipped,digest,date=dataset(db)
-        dest=args.output.expanduser()
+        dest=output.expanduser()
         if dest.exists() and not dest.is_dir():
             raise ValueError("Output must be a directory.")
         prepared=[]
         targets=set()
         # Validate all inputs before writing outputs.
-        for src in args.csv:
+        for src in sources:
             src=src.expanduser()
             stem=src.stem[:-4] if src.stem.endswith("_jdm") else src.stem
             target=dest/(stem+"_jdm.csv")
             if target.resolve() in targets or target.exists() or target.is_symlink():
                 raise ValueError(f"Output file already exists or is duplicated: {target.name}. Choose a different --output directory.")
             targets.add(target.resolve())
-            h,rows,sep,summary=prepare(src,idx,records,digest,date,args.refresh)
+            h,rows,sep,summary=prepare(src,idx,records,digest,date,refresh)
             prepared.append((target,h,rows,sep,summary))
         dest.mkdir(parents=True,exist_ok=True)
         print(f"JustDeleteMe enrichment {VERSION}: local database, {len(records)} indexable entries, {len(idx)} domains.")

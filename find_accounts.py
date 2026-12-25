@@ -41,15 +41,18 @@ from email.parser import BytesParser
 from email.utils import getaddresses, parsedate_to_datetime
 from pathlib import Path
 
-from config import (
+from config_finder import (
     SCORES, ACCOUNT, ACTIVE, SEARCH_PATTERNS, UNSEGMENTED_LANGUAGES,
-    DOMAIN_PATTERN, NORMALIZE_PATTERN, HTML_EXCLUDE_PATTERN, HTML_TAG_PATTERN,
+    NORMALIZE_PATTERN, HTML_EXCLUDE_PATTERN, HTML_TAG_PATTERN,
     QUOTED_REPLY_PATTERN, LIMIT, BODY_LIMIT, PREFIXES, MULTISUFFIX,
     FINDER_SHARED_DOMAINS as SHARED, LABELS, FINDER_COLUMN_ORDER,
-    FINDER_OUTPUT_COLUMNS, FINDER_EXCLUDE_COLUMNS, select_columns,
+    FINDER_OUTPUT_COLUMNS, FINDER_EXCLUDE_COLUMNS, FINDER_OUTPUT_DIRECTORY,
 )
 
+from utils import DOMAIN_PATTERN, select_columns
+
 VERSION = "0.5.0"
+FINDER_EXPORT_NAMES = ("account_candidates.csv", "all_sender_domains.csv", "all_domain_groups.csv")
 VALID_DOMAIN = re.compile(DOMAIN_PATTERN)
 # Scores are priorities, NOT probabilities.
 CATEGORIES = list(SCORES)
@@ -315,7 +318,7 @@ def read_labels(path):
                     labels[d]=row["Service"].strip()
     return labels
 
-# Fixed data schema. Preferred order is configured in config.py.
+# Fixed data schema. Preferred order is configured in config_finder.py.
 FINDER_FIELDS = [
     "Domain Group / Sender Domain","Service (Suggested)","Original Sender Domains","Score","Evidence Strength",
     "Messages","First Contact","Last Contact","First Registration Evidence (Subject)",
@@ -462,36 +465,44 @@ def selftest():
                 pass
     print("Self-test passed: 11 languages, grouping, deduplication, status, marketing, guest orders, CSV and unchanged source files.")
 
-def main():
-    """Parse command-line arguments and orchestrate local export."""
+def main(argv=None):
+    """Parse command-line arguments and run the local finder."""
     parser=argparse.ArgumentParser(description=__doc__.split("MIT License:")[0],formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mbox",nargs="*",type=Path,help="One or more MBOX files (not directories)")
-    parser.add_argument("--output",type=Path,default=Path("results"),help="New output directory (default: results)")
+    parser.add_argument("--output",type=Path,default=FINDER_OUTPUT_DIRECTORY,help=f"New output directory (default: {FINDER_OUTPUT_DIRECTORY})")
     parser.add_argument("--mapping",type=Path,help="Optional local service mapping CSV (Domain;Service)")
     parser.add_argument("--selftest",action="store_true",help="Run tests using synthetic email only")
-    args=parser.parse_args()
+    args=parser.parse_args(argv)
     if args.selftest:
         selftest()
         return 0
     if not args.mbox or any(not p.expanduser().is_file() for p in args.mbox):
         parser.error("Provide at least one existing MBOX file.")
-    paths=[p.expanduser() for p in args.mbox]
-    dest=args.output.expanduser()
+    return run_finder(args.mbox, args.output, args.mapping)
+
+def run_finder(paths, output=FINDER_OUTPUT_DIRECTORY, mapping=None, *, require_domain=False):
+    """Analyse local MBOX files and write all three finder exports."""
+    paths = [p.expanduser() for p in paths]
+    dest = output.expanduser()
     os.umask(0o077)
     try:
-        if dest.exists():
+        if not paths or any(not p.is_file() for p in paths):
+            raise ValueError("Provide at least one existing MBOX file.")
+        if dest.exists() or dest.is_symlink():
             raise ValueError("Output directory already exists. Choose a new name.")
         columns = select_columns(FINDER_FIELDS,FINDER_COLUMN_ORDER,FINDER_OUTPUT_COLUMNS,FINDER_EXCLUDE_COLUMNS,strict=True)
         if not {"Domain Group / Sender Domain","Original Sender Domains"}.intersection(columns):
+            if require_domain:
+                raise ValueError("The full workflow needs a domain column in FINDER_OUTPUT_COLUMNS. Check config_finder.py.")
             print("Warning: without a domain column, this CSV cannot be enriched with JDM later.",file=sys.stderr)
         elif "Original Sender Domains" not in columns:
             print("Note: without original sender domains, later JDM matching may be less precise.",file=sys.stderr)
-        labels=read_labels(args.mapping.expanduser() if args.mapping else None)
+        labels=read_labels(mapping.expanduser() if mapping else None)
         groups,raw,stats=analyze(paths)
         dest.mkdir(parents=True,exist_ok=False)
-        write_csv(dest/"account_candidates.csv",csv_rows(groups,25,labels))
-        write_csv(dest/"all_sender_domains.csv",csv_rows(raw,0,labels))
-        write_csv(dest/"all_domain_groups.csv",csv_rows(groups,0,labels))
+        write_csv(dest/FINDER_EXPORT_NAMES[0],csv_rows(groups,25,labels))
+        write_csv(dest/FINDER_EXPORT_NAMES[1],csv_rows(raw,0,labels))
+        write_csv(dest/FINDER_EXPORT_NAMES[2],csv_rows(groups,0,labels))
     except (OSError,ValueError) as e:
         print(f"Error: {e}",file=sys.stderr)
         return 1

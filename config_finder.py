@@ -1,13 +1,51 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Account Finder contributors
-"""Central, locally editable configuration for account discovery and JDM enrichment.
+"""Editable settings for local account discovery.
 
-Change the values in this file, not the analysis functions.
-No network access here. Search phrases are literal patterns (not regular
-expressions); case, punctuation and accents are normalised.
+Search phrases are literal patterns, not regular expressions.
+Case, punctuation and accents are normalised during matching.
 """
+from pathlib import Path
 
-# ----- 1. Search patterns and scoring -----
+FINDER_OUTPUT_DIRECTORY = Path("results")
+
+# ----- 1. CSV column order and selection -----
+# Use column names exactly as they appear in the CSV header.
+# Unlisted columns are appended; unknown or duplicate names raise an error.
+FINDER_COLUMN_ORDER = [
+    "Domain Group / Sender Domain",
+    "Service (Suggested)",
+    "Original Sender Domains",
+    "Score",
+    "Evidence Strength",
+    "Messages",
+    "First Contact",
+    "Last Contact",
+    "First Registration Evidence (Subject)",
+    "Last Closure Evidence (Subject)",
+    "Status Hint",
+    "Evidence Categories",
+    "Languages (Matched Patterns)",
+    "Source File No.",
+    "Account Confirmed",
+    "Decision",
+    "Notes",
+]
+
+
+# None = export all columns in the configured order.
+# A list = export exactly the listed columns, in that order.
+# FINDER_OUTPUT_COLUMNS = ["Domain Group / Sender Domain", "Score", "Decision"]
+FINDER_OUTPUT_COLUMNS = None
+
+# Exclusions apply even to an explicit selection.
+# FINDER_EXCLUDE_COLUMNS = ["Source File No.", "Languages (Matched Patterns)"]
+FINDER_EXCLUDE_COLUMNS = []
+
+# For JDM enrichment, keep Domain Group / Sender Domain
+# or Original Sender Domains. Original domains provide the most precise evidence.
+
+# ----- 2. Scoring -----
 # Keep category names unchanged; score values can be adjusted.
 SCORES = {"Registration completed":85, "Activation/verification":45,
           "Password reset":50, "Login/security":70, "Welcome":25,
@@ -20,6 +58,21 @@ ACTIVE = {"Registration completed", "Login/security"}
 # Languages without spaces as word boundaries, e.g. if adding Chinese patterns.
 UNSEGMENTED_LANGUAGES = {"JA"}
 
+# ----- 3. Technical filters and domain grouping -----
+# These regular expressions are for parsing, not account classification.
+NORMALIZE_PATTERN = r"[^\w]+"
+HTML_EXCLUDE_PATTERN = r"<(script|style|blockquote)\b[^>]*>.*?</\1\s*>"
+HTML_TAG_PATTERN = r"<[^>]*>"
+QUOTED_REPLY_PATTERN = r"(?im)^\s*(?:-{2,}\s*(?:original message|ursprüngliche nachricht)|on .+ wrote:|am .+ schrieb .+:)"
+LIMIT = 384 * 1024
+BODY_LIMIT = 8000
+PREFIXES = {"mail","email","e-mail","mailer","news","newsletter","notifications","notification","notify",
+            "accounts","account","login","auth","security","support","info","service","billing","orders","receipts","www","noreply","no-reply","reply","shop"}
+MULTISUFFIX = {"co.uk","org.uk","ac.uk","com.au","net.au","co.nz","co.jp","com.br","com.mx","co.in","com.tr","com.sg","com.hk","co.za","com.pl"}
+FINDER_SHARED_DOMAINS = {"gmail.com","googlemail.com","outlook.com","hotmail.com","gmx.de","gmx.net","yahoo.com","icloud.com","mailchimp.com","sendgrid.net","amazonses.com","mailgun.org","mailgun.net","onmicrosoft.com","github.io","wordpress.com","blogspot.com","wixsite.com","cloudfront.net","shopify.com","myshopify.com"}
+LABELS = {"amazon.de":"Amazon","amazon.com":"Amazon","google.com":"Google","googlemail.com":"Googlemail (shared domain)","gmail.com":"Gmail (shared domain)","microsoft.com":"Microsoft","apple.com":"Apple","paypal.com":"PayPal","spotify.com":"Spotify","netflix.com":"Netflix","steampowered.com":"Steam","github.com":"GitHub","dropbox.com":"Dropbox","zalando.de":"Zalando","ebay.de":"eBay","ebay.com":"eBay"}
+
+# ----- 4. Multilingual search patterns -----
 # Categories are explicit for each language. New phrases are additional
 # strings in the corresponding list. New languages may implement only a subset of
 # the categories. Category names must exist in SCORES.
@@ -823,131 +876,3 @@ SEARCH_PATTERNS = {
         ],
     },
 }
-
-# ----- 2. Technical filters and domain grouping -----
-# These regular expressions are for parsing, not account classification.
-DOMAIN_PATTERN = '(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'
-EMAIL_PATTERN = "^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+$"
-NORMALIZE_PATTERN = r"[^\w]+"
-HTML_EXCLUDE_PATTERN = r"<(script|style|blockquote)\b[^>]*>.*?</\1\s*>"
-HTML_TAG_PATTERN = r"<[^>]*>"
-QUOTED_REPLY_PATTERN = r"(?im)^\s*(?:-{2,}\s*(?:original message|ursprüngliche nachricht)|on .+ wrote:|am .+ schrieb .+:)"
-DOMAIN_SPLIT_PATTERN = r"\s*[|;,]\s*"
-LIMIT = 384 * 1024
-BODY_LIMIT = 8000
-PREFIXES = {"mail","email","e-mail","mailer","news","newsletter","notifications","notification","notify",
-            "accounts","account","login","auth","security","support","info","service","billing","orders","receipts","www","noreply","no-reply","reply","shop"}
-MULTISUFFIX = {"co.uk","org.uk","ac.uk","com.au","net.au","co.nz","co.jp","com.br","com.mx","co.in","com.tr","com.sg","com.hk","co.za","com.pl"}
-FINDER_SHARED_DOMAINS = {"gmail.com","googlemail.com","outlook.com","hotmail.com","gmx.de","gmx.net","yahoo.com","icloud.com","mailchimp.com","sendgrid.net","amazonses.com","mailgun.org","mailgun.net","onmicrosoft.com","github.io","wordpress.com","blogspot.com","wixsite.com","cloudfront.net","shopify.com","myshopify.com"}
-LABELS = {"amazon.de":"Amazon","amazon.com":"Amazon","google.com":"Google","googlemail.com":"Googlemail (shared domain)","gmail.com":"Gmail (shared domain)","microsoft.com":"Microsoft","apple.com":"Apple","paypal.com":"PayPal","spotify.com":"Spotify","netflix.com":"Netflix","steampowered.com":"Steam","github.com":"GitHub","dropbox.com":"Dropbox","zalando.de":"Zalando","ebay.de":"eBay","ebay.com":"eBay"}
-
-# JDM enrichment treats shared domains conservatively.
-JDM_SHARED_DOMAINS = {
-    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com",
-    "yahoo.com", "yahoo.de", "icloud.com", "me.com", "gmx.de", "gmx.net",
-    "gmx.com", "web.de", "proton.me", "protonmail.com", "t-online.de",
-    "aol.com", "sendgrid.net", "mailchimp.com", "mailgun.org", "mailgun.net",
-    "amazonses.com", "onmicrosoft.com", "github.io", "wordpress.com",
-    "blogspot.com", "myshopify.com", "wixsite.com", "cloudfront.net",
-}
-PUBLIC_SUFFIXES = {"co.uk", "org.uk", "ac.uk", "gov.uk", "com.au",
-                   "net.au", "org.au", "co.nz", "co.jp", "com.br",
-                   "com.mx", "co.in", "com.tr", "com.sg", "com.hk",
-                   "co.za", "com.pl"}
-DIFFICULTY = {
-    "easy": "Easy", "medium": "Medium",
-    "hard": "Hard", "limited": "Limited",
-    "impossible": "Practically impossible (per JDM)",
-}
-
-
-# ----- 3. CSV column order -----
-# Use column names exactly as they appear in the CSV header.
-# Without explicit column selection, unlisted columns are appended.
-# Finder: unknown or duplicate names raise an error.
-FINDER_COLUMN_ORDER = [
-    "Domain Group / Sender Domain",
-    "Service (Suggested)",
-    "Original Sender Domains",
-    "Score",
-    "Evidence Strength",
-    "Messages",
-    "First Contact",
-    "Last Contact",
-    "First Registration Evidence (Subject)",
-    "Last Closure Evidence (Subject)",
-    "Status Hint",
-    "Evidence Categories",
-    "Languages (Matched Patterns)",
-    "Source File No.",
-    "Account Confirmed",
-    "Decision",
-    "Notes",
-]
-
-# JDM: [] preserves input column order and appends JDM columns.
-# Example: put these columns first; all others are retained:
-# JDM_COLUMN_ORDER = ["JDM Service (Suggested)", "Domain Group / Sender Domain",
-#                     "Score", "JDM Deletion URL", "Decision"]
-# Unavailable names are ignored because the input export may omit optional columns.
-JDM_COLUMN_ORDER = []
-
-# ----- 4. CSV column selection -----
-# None = export all columns (order = *_COLUMN_ORDER).
-# A list = export exactly these columns in the listed order.
-# Example:
-# FINDER_OUTPUT_COLUMNS = ["Domain Group / Sender Domain", "Score",
-#                           "Service (Suggested)", "Decision", "Notes"]
-FINDER_OUTPUT_COLUMNS = None
-JDM_OUTPUT_COLUMNS = None
-
-# Optionally exclude individual columns without writing a complete selection.
-# The exclusion list also applies to an explicit selection.
-# Example: FINDER_EXCLUDE_COLUMNS = ["Source File No.", "Languages (Matched Patterns)"]
-FINDER_EXCLUDE_COLUMNS = []
-JDM_EXCLUDE_COLUMNS = []
-
-# For later JDM enrichment, keep Domain Group / Sender Domain
-# or Original Sender Domains in the export.
-# Original Sender Domains retain the most precise matching evidence.
-
-# ----- 5. JustDeleteMe: automatic one-time download -----
-# Only if the local database is missing. Existing files are never replaced.
-# False or the --offline CLI option prevents network access.
-JDM_PREFERRED_LANGUAGE = "en"  # Default instructions/URLs; set e.g. "de" for localised JDM content.
-JDM_AUTO_DOWNLOAD = True
-JDM_DATABASE_URL = "https://raw.githubusercontent.com/jdm-contrib/jdm/master/_data/sites.json"
-JDM_DOWNLOAD_TIMEOUT_SECONDS = 30
-JDM_DOWNLOAD_LIMIT_BYTES = 64 * 1024 * 1024
-
-
-def ordered_columns(available, preferred, strict=False):
-    """Reorder available columns without removing columns or data."""
-    available = list(available)
-    if not isinstance(preferred, (list, tuple)) or any(not isinstance(x, str) or not x for x in preferred):
-        raise ValueError("Column order must be a list of non-empty column names.")
-    if len(set(preferred)) != len(preferred):
-        raise ValueError("Duplicate column names in the configured order.")
-    if len(set(available)) != len(available):
-        raise ValueError("Duplicate column names in the CSV schema.")
-    unknown = [x for x in preferred if x not in available]
-    if strict and unknown:
-        raise ValueError("Unknown columns in the configuration: " + ", ".join(unknown))
-    front = [x for x in preferred if x in available]
-    return front + [x for x in available if x not in front]
-
-
-def select_columns(available, preferred, include=None, exclude=(), strict=False):
-    """Select and order output columns without modifying omitted data."""
-    available = list(available)
-    if include is None:
-        columns = ordered_columns(available, preferred, strict=strict)
-    else:
-        # Explicit selection is always strict so typos are not hidden.
-        ordered_columns(available, include, strict=True)
-        columns = list(include)
-    ordered_columns(available, exclude, strict=strict)
-    columns = [h for h in columns if h not in exclude]
-    if not columns:
-        raise ValueError("No CSV columns selected. Keep at least one column.")
-    return columns
