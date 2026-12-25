@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Remove legacy CSV migration and German CLI and service-mapping aliases.
+- Use the current AccountSweeper domain columns for JustDeleteMe enrichment.
+- Align documentation and console branding with the AccountSweeper repository.
+
 ## 0.5.0
 
 - English comments, docstrings, CLI messages, evidence categories, generated status values, CSV headers and standard output filenames.

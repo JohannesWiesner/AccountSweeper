@@ -1,4 +1,4 @@
-# Contributing to Account Cleanup
+# Contributing to AccountSweeper
 
 Thank you for helping people discover and close forgotten accounts.
 
@@ -13,7 +13,7 @@ synthetic MBOX messages or a minimal synthetic JustDeleteMe JSON record.
 
 - Use Python 3.11 or newer. The runtime has no third-party dependencies.
 - Keep local scanning and reference-data downloads separate.
-- Keep the existing CSV schema readable and preserve manually edited columns.
+- Use the current CSV schema and preserve manually edited columns.
 - Add short docstrings to new functions and document any configuration changes.
 - New languages and phrases belong in `SEARCH_PATTERNS` in `config.py`. Use existing
   category names or update the classifier and tests when changing the schema.

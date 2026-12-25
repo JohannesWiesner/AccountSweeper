@@ -888,8 +888,8 @@ FINDER_COLUMN_ORDER = [
 # JDM: [] preserves input column order and appends JDM columns.
 # Example: put these columns first; all others are retained:
 # JDM_COLUMN_ORDER = ["JDM Service (Suggested)", "Domain Group / Sender Domain",
-#                     "Sender Domain", "Score", "JDM Deletion URL", "Decision"]
-# Unavailable names are ignored here to accommodate older CSV schemas.
+#                     "Score", "JDM Deletion URL", "Decision"]
+# Unavailable names are ignored because the input export may omit optional columns.
 JDM_COLUMN_ORDER = []
 
 # ----- 4. CSV column selection -----
@@ -907,8 +907,8 @@ JDM_OUTPUT_COLUMNS = None
 FINDER_EXCLUDE_COLUMNS = []
 JDM_EXCLUDE_COLUMNS = []
 
-# For later JDM enrichment, keep at least Domain Group / Sender Domain,
-# Sender Domain or Original Sender Domains in the export.
+# For later JDM enrichment, keep Domain Group / Sender Domain
+# or Original Sender Domains in the export.
 # Original Sender Domains retain the most precise matching evidence.
 
 # ----- 5. JustDeleteMe: automatic one-time download -----

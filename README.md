@@ -1,12 +1,12 @@
-# Account Cleanup
+# AccountSweeper
 
 **Find forgotten online accounts and make deleting them easier — without handing your mailbox to a third party.**
 
-Account Cleanup is a privacy-first, multilingual tool that analyses local email archives, identifies potential online accounts, and enriches the results with account deletion information from [JustDeleteMe](https://justdeleteme.xyz/).
+AccountSweeper is a privacy-first, multilingual tool that analyses local email archives, identifies potential online accounts, and enriches the results with account deletion information from [JustDeleteMe](https://justdeleteme.xyz/).
 
 It is intended for people who want to reduce their digital footprint, close unused accounts, and keep a manageable inventory of their remaining online services.
 
-> Account Cleanup is an account **discovery and deletion-assistance** tool. It does not log in to services, send deletion requests, automatically delete accounts, or prove that an account still exists.
+> AccountSweeper is an account **discovery and deletion-assistance** tool. It does not log in to services, send deletion requests, automatically delete accounts, or prove that an account still exists.
 
 ## Features
 
@@ -38,16 +38,16 @@ The two steps are independent. Refreshing deletion information does not require 
 ### Requirements
 
 - Python 3.11 or newer is recommended.
-- A local MBOX archive (or an existing Account Finder CSV for the enrichment step).
+- A local MBOX archive (or an existing AccountSweeper CSV for the enrichment step).
 - No Python package installation is required.
 
 The tools were developed for local use on Linux and Windows. On Windows, use `py -3` instead of `python3` if needed.
 
-Clone or download this repository, then run all commands from its root directory. For example, after replacing `YOUR_GITHUB_USERNAME` with the repository owner's username:
+Clone or download this repository, then run all commands from its root directory:
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USERNAME/account-cleanup.git
-cd account-cleanup
+git clone https://github.com/JohannesWiesner/AccountSweeper.git
+cd AccountSweeper
 ```
 
 ### 1. Find candidate accounts
@@ -176,9 +176,9 @@ JDM_OUTPUT_COLUMNS = [
 JDM_EXCLUDE_COLUMNS = []
 ```
 
-An explicit `*_OUTPUT_COLUMNS` list takes precedence over `*_COLUMN_ORDER`; the exclusion list is applied afterwards. Unknown names in an explicit selection and duplicate names are rejected. Unavailable names in the JDM order/exclusion lists are ignored to support older schemas.
+An explicit `*_OUTPUT_COLUMNS` list takes precedence over `*_COLUMN_ORDER`; the exclusion list is applied afterwards. Unknown names in an explicit selection and duplicate names are rejected. Unavailable names in the JDM order/exclusion lists are ignored because input exports may omit optional columns.
 
-An excluded column is omitted from the new output, not deleted from the source file. Retain at least one domain column for future JDM enrichment. Keeping the original sender domains improves matching quality. Keep manually edited decision and note columns if you want to carry them into subsequent exports.
+An excluded column is omitted from the new output, not deleted from the source file. Retain either `Domain Group / Sender Domain` or `Original Sender Domains` for JDM enrichment. Keeping the original sender domains improves matching quality. Keep manually edited decision and note columns if you want to carry them into subsequent exports.
 
 ### Optional service name mapping
 
@@ -203,12 +203,6 @@ python3 enrich_with_jdm.py results_jdm/account_candidates_jdm.csv \
 ```
 
 Only generated JDM fields are recomputed. Other existing columns, including manual decisions and notes, are preserved unless you explicitly omit them via the export configuration. Previous files are not overwritten.
-
-### Migrating from versions 0.1–0.4
-
-The enrichment script automatically converts known German CSV headers and generated finder values to English. It preserves manual decisions, notes, custom fields and original input files. Previously enriched CSVs require `--refresh` to regenerate the JDM fields. A fresh export uses the English filenames for standard legacy input files.
-
-If you customised column lists, scoring or search categories in an older `config.py`, use the English names in the new configuration and reapply your changes. The original German CLI flags remain valid: `--ausgabe`, `--zuordnung`, `--datenbank`, and `--aktualisieren`.
 
 ## Privacy and safety
 
@@ -249,6 +243,6 @@ Contributions to recognition phrases, parsing, compatibility and documentation a
 
 ## License and acknowledgements
 
-Account Cleanup is released under the [MIT License](LICENSE).
+AccountSweeper is released under the [MIT License](LICENSE).
 
-The optional public deletion reference data is maintained by [JustDeleteMe and its contributors](https://github.com/jdm-contrib/jdm), a separate MIT-licensed project. Its dataset is downloaded separately and is not included in this repository. Retain its license and attribution if you redistribute its data. Account Cleanup is not affiliated with JustDeleteMe, Thunderbird, or Google.
+The optional public deletion reference data is maintained by [JustDeleteMe and its contributors](https://github.com/jdm-contrib/jdm), a separate MIT-licensed project. Its dataset is downloaded separately and is not included in this repository. Retain its license and attribution if you redistribute its data. AccountSweeper is not affiliated with JustDeleteMe, Thunderbird, or Google.

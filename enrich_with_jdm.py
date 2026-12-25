@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Account Finder contributors
-"""Account Cleanup 0.5.0 — enrich local CSV files with JustDeleteMe.
-Compatible with the previous Account Finder 0.1–0.4 CSV schemas.
+"""AccountSweeper 0.5.0 — enrich local CSV files with JustDeleteMe.
 
 Examples:
   python3 enrich_with_jdm.py results/account_candidates.csv
@@ -47,8 +46,6 @@ from urllib.parse import urlsplit
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 from urllib.error import URLError
 
-from legacy_schema import migrate_header, migrate_value, LEGACY_FILE_STEMS
-
 from config import (
     DOMAIN_PATTERN, EMAIL_PATTERN, DOMAIN_SPLIT_PATTERN, DIFFICULTY,
     JDM_SHARED_DOMAINS as SHARED, PUBLIC_SUFFIXES, JDM_COLUMN_ORDER, ordered_columns,
@@ -67,7 +64,7 @@ JDM_FIELDS = [
     "JDM Local File Date", "JDM Snapshot ID",
 ]
 MANUAL_FIELDS = ["Deletion Requested On", "Deletion Confirmed On"]
-DOMAIN_HEADERS = ("Domain Group / Sender Domain", "Sender Domain", "Domain", "Domain Group")
+GROUP_HEADER = "Domain Group / Sender Domain"
 ORIGINAL_HEADER = "Original Sender Domains"
 # Senders on shared email/delivery domains do not establish an account
 # at the mail provider. Do not suggest a deletion URL for these domains.
@@ -274,7 +271,7 @@ def match_row(row, index, records, digest, date):
     out["JDM Snapshot ID"] = digest[:16]
     listed = [domain(x) for x in re.split(DOMAIN_SPLIT_PATTERN, row.get(ORIGINAL_HEADER, ""))]
     originals = sorted(set(d for d in listed if d))
-    group = next((domain(row.get(h, "")) for h in DOMAIN_HEADERS if domain(row.get(h, ""))), "")
+    group = domain(row.get(GROUP_HEADER, ""))
     ds = originals or ([group] if group else [])
     if not ds:
         out["JDM Match"] = "Invalid/missing domain"
@@ -344,9 +341,9 @@ def safe_cell(value):
     return value
 
 def read_csv(path):
-    # Account Cleanup writes UTF-8 with BOM and semicolons. Also accept
+    # AccountSweeper writes UTF-8 with BOM and semicolons. Also accept
     # CSV files saved with commas or tabs by LibreOffice/Excel.
-    """Read supported UTF-8 CSV formats and migrate known legacy headers."""
+    """Read UTF-8 CSV files containing a current AccountSweeper domain column."""
     with path.open(encoding="utf-8-sig", newline="") as f:
         first = f.readline()
         if not first:
@@ -354,14 +351,14 @@ def read_csv(path):
         sep = None
         for delim in (";", ",", "\t"):
             header = next(csv.reader([first], delimiter=delim))
-            if any(migrate_header(h) in DOMAIN_HEADERS + (ORIGINAL_HEADER,) for h in header):
+            if any(h in (GROUP_HEADER, ORIGINAL_HEADER) for h in header):
                 sep = delim
                 break
         if sep is None:
-            raise ValueError(f"No supported domain column found: {path.name}")
+            raise ValueError(f"No supported domain column found: {path.name}. Expected {GROUP_HEADER!r} or {ORIGINAL_HEADER!r}.")
         f.seek(0)
         reader = csv.reader(f, delimiter=sep, strict=True)
-        headers = [migrate_header(h) for h in next(reader)]
+        headers = next(reader)
         if len(set(headers)) != len(headers) or any(not h for h in headers):
             raise ValueError(f"Duplicate or empty CSV header: {path.name}")
         rows = []
@@ -370,7 +367,7 @@ def read_csv(path):
                 continue
             if len(values) != len(headers):
                 raise ValueError(f"Invalid column count in {path.name}, record {n}.")
-            rows.append({h:migrate_value(h,v) for h,v in zip(headers,values)})
+            rows.append(dict(zip(headers, values)))
     return headers, rows, sep
 
 _USE_CONFIG = object()
@@ -405,7 +402,7 @@ def write_csv(path, headers, rows, sep):
         writer.writerows(rows)
 
 def selftest():
-    """Test matching, CSV compatibility, safety and column ordering."""
+    """Test matching, CSV handling, safety and column ordering."""
     from tempfile import TemporaryDirectory
     with TemporaryDirectory() as td:
         p = Path(td)
@@ -450,10 +447,10 @@ def selftest():
         assert safe_url("https://example.com@evil.example/a")==""
         assert safe_url("https://example.com\\evil.example/a")==""
         assert safe_url("https://example.com:invalid/a")==""
-        # Test legacy and current CSV compatibility, original data and manual notes.
-        for n,domain_header in enumerate(("Sender Domain","Domain Group / Sender Domain")):
+        # Test current CSV domain columns, delimiters, original data and manual notes.
+        for n,domain_header in enumerate((GROUP_HEADER, ORIGINAL_HEADER, GROUP_HEADER)):
             src=p/f"input{n}.csv"
-            sep=";" if n==0 else ","
+            sep=(";", ",", "\t")[n]
             heads=[domain_header,"Score","Notes","Decision","Deletion Requested On"]
             data=[["example.com","85","My; note\nsecond line","Keep","2026-01-02"],
                   ["bad.example","25","= Existing entry","Delete",""]]
@@ -495,18 +492,6 @@ def selftest():
             excluded, _, _, _ = prepare(src,idx,records,digest,date,output_columns=None,exclude_columns=["Score","JDM Note"])
             assert set(excluded)==set(h)-{"Score","JDM Note"}
             assert src.read_bytes()==before
-        legacy_file = p/"legacy.csv"
-        with legacy_file.open("w",encoding="utf-8-sig",newline="") as f:
-            w=csv.writer(f,delimiter=";")
-            w.writerow(["Absenderdomain","Punkte","Hinweisstärke","Hinweiskategorien","Notizen","Entscheidung"])
-            w.writerow(["example.com","85","Stark","Registrierung abgeschlossen: 2 | Passwortreset: 1","Meine Notiz","Behalten"])
-        legacy_before=legacy_file.read_bytes()
-        lh,lr,_,_=prepare(legacy_file,idx,records,digest,date,output_columns=None,exclude_columns=[])
-        assert "Sender Domain" in lh and "Notes" in lh and "Absenderdomain" not in lh
-        assert lr[0]["Evidence Strength"]=="Strong"
-        assert lr[0]["Evidence Categories"]=="Registration completed: 2 | Password reset: 1"
-        assert lr[0]["Notes"]=="Meine Notiz" and lr[0]["Decision"]=="Behalten"
-        assert legacy_file.read_bytes()==legacy_before
         # Offline download tests: existing, missing and invalid files, and offline mode.
         download_target=p/"missing"/"jdm.json"
         calls=[]
@@ -536,17 +521,17 @@ def selftest():
         assert is_official_url(JDM_DATABASE_URL)
         assert not is_official_url("https://evil.example/jdm-contrib/jdm/master/_data/sites.json")
         assert not is_official_url("http://raw.githubusercontent.com/jdm-contrib/jdm/master/_data/sites.json")
-        print("Self-test passed: CSV compatibility, exact/parent domains, IDN, ambiguity,")
+        print("Self-test passed: CSV handling, exact/parent domains, IDN, ambiguity,")
         print("shared domains, missing matches, safe URLs, instructions, formula protection,")
         print("column selection, refresh, original values, mocked download and overwrite protection.")
 
 def main():
     """Parse CLI options and write only new CSV files."""
     parser=argparse.ArgumentParser(description=__doc__.split("MIT License")[0],formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("csv",nargs="*",type=Path,help="One or more Account Cleanup / Account Finder CSV exports")
-    parser.add_argument("--database","--datenbank",dest="database",type=Path,default=Path("data/justdeleteme.json"),help="Local JDM JSON file (default: data/justdeleteme.json)")
-    parser.add_argument("--output","--ausgabe",dest="output",type=Path,default=Path("results_jdm"),help="Directory for new CSV exports (default: results_jdm)")
-    parser.add_argument("--refresh","--aktualisieren",dest="refresh",action="store_true",help="Recompute only existing generated JDM columns")
+    parser.add_argument("csv",nargs="*",type=Path,help="One or more AccountSweeper CSV exports")
+    parser.add_argument("--database",type=Path,default=Path("data/justdeleteme.json"),help="Local JDM JSON file (default: data/justdeleteme.json)")
+    parser.add_argument("--output",type=Path,default=Path("results_jdm"),help="Directory for new CSV exports (default: results_jdm)")
+    parser.add_argument("--refresh",action="store_true",help="Recompute only existing generated JDM columns")
     parser.add_argument("--offline",action="store_true",help="No network download; a local JDM JSON file is required")
     parser.add_argument("--selftest",action="store_true",help="Run tests using synthetic data and mocked downloads")
     args=parser.parse_args()
@@ -571,7 +556,6 @@ def main():
         for src in args.csv:
             src=src.expanduser()
             stem=src.stem[:-4] if src.stem.endswith("_jdm") else src.stem
-            stem=LEGACY_FILE_STEMS.get(stem,stem)
             target=dest/(stem+"_jdm.csv")
             if target.resolve() in targets or target.exists() or target.is_symlink():
                 raise ValueError(f"Output file already exists or is duplicated: {target.name}. Choose a different --output directory.")
@@ -589,7 +573,7 @@ def main():
                 print(f"  {k}: {v}")
         print(f"\nNew CSV files in: {dest}")
         for target, hds, _, _, _ in prepared:
-            if not any(h in hds for h in DOMAIN_HEADERS+(ORIGINAL_HEADER,)):
+            if not any(h in hds for h in (GROUP_HEADER, ORIGINAL_HEADER)):
                 print(f"Note: {target.name} cannot be enriched again without a domain column.")
         print("Original files unchanged. No accounts deleted. Matching was local.")
         print("Public dataset downloaded." if downloaded else "Existing local database used; no network access.")
