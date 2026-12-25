@@ -9,6 +9,7 @@ import sys
 import unittest
 from email.message import EmailMessage
 from pathlib import Path
+from unittest.mock import patch, MagicMock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -228,6 +229,63 @@ class SmokeTests(unittest.TestCase):
                     target = root / f"invalid{n}"
                     self.run_script("accountsweeper.py", "--find", str(invalid), "--output", str(target), expected=1)
                     self.assertFalse(target.exists())
+
+
+    def test_jdm_download_from_missing_database(self):
+        """Exercise the real downloader and enrichment with mocked HTTPS only."""
+        import enrich_with_jdm as jdm
+
+        payload = json.dumps([
+            {"name": "Example", "domains": ["example.com"],
+             "difficulty": "easy", "url": "https://example.com/delete"},
+        ]).encode("utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "account_candidates.csv"
+            source.write_text("Domain Group / Sender Domain;Score\nexample.com;85\n", encoding="utf-8")
+            database = root / "data" / "justdeleteme.json"
+            output = root / "results"
+            original = source.read_bytes()
+
+            # Mock only the HTTP boundary so download_jdm's validation and
+            # ensure_database's actual missing-database path both execute.
+            with patch.object(jdm, "build_opener") as build_opener:
+                response = MagicMock()
+                response.geturl.return_value = jdm.JDM_DATABASE_URL
+                response.read.return_value = payload
+                opener = build_opener.return_value
+                opener.open.return_value.__enter__.return_value = response
+                self.assertEqual(jdm.run_enrichment([source], output, database), 0)
+                response.read.assert_called_once_with(jdm.JDM_DOWNLOAD_LIMIT_BYTES + 1)
+                opener.open.assert_called_once()
+                self.assertEqual(database.read_bytes(), payload)
+                self.assertEqual(source.read_bytes(), original)
+                with (output / "account_candidates_jdm.csv").open(encoding="utf-8-sig", newline="") as file:
+                    row = next(csv.DictReader(file, delimiter=";"))
+                self.assertEqual(row["JDM Deletion URL"], "https://example.com/delete")
+                # Subsequent lookups must not download again.
+                self.assertEqual(jdm.run_enrichment([source], root / "again", database), 0)
+                opener.open.assert_called_once()
+
+    def test_jdm_download_size_limit(self):
+        """Validate configured download limits and reject oversized responses."""
+        import enrich_with_jdm as jdm
+
+        for invalid in (0, -1, "100", None):
+            with self.subTest(limit=invalid), patch.object(jdm, "JDM_DOWNLOAD_LIMIT_BYTES", invalid):
+                with patch.object(jdm, "build_opener") as opener:
+                    with self.assertRaisesRegex(ValueError, "JDM_DOWNLOAD_LIMIT_BYTES"):
+                        jdm.download_jdm()
+                    opener.assert_not_called()
+        with patch.object(jdm, "JDM_DOWNLOAD_LIMIT_BYTES", 5):
+            with patch.object(jdm, "build_opener") as build_opener:
+                response = MagicMock()
+                response.geturl.return_value = jdm.JDM_DATABASE_URL
+                response.read.return_value = b"123456"
+                build_opener.return_value.open.return_value.__enter__.return_value = response
+                with self.assertRaisesRegex(ValueError, "size limit"):
+                    jdm.download_jdm()
+                response.read.assert_called_once_with(6)
 
 
 if __name__ == "__main__":
