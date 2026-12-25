@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix a type-check regression that prevented automatic JustDeleteMe downloads when the local database was missing. Test the actual downloader with mocked HTTPS.
+
 - Automatically discover nonempty local MBOX files recursively from supplied directories, including extensionless mailboxes, and allow mixed file/directory inputs.
 - Add configurable discovery exclusions, bounded content-based detection, duplicate-file prevention and a pre-scan mailbox list.
 - Update the README with provider-independent mailbox guidance and the Gmail All Mail recommendation.

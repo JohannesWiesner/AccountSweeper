@@ -150,7 +150,7 @@ def download_jdm():
     """Download only public JDM JSON, without transmitting local CSV data."""
     if not is_official_url(JDM_DATABASE_URL):
         raise ValueError("JDM_DATABASE_URL must point to the official HTTPS JSON file.")
-    if not isinstance(JDM_DOWNLOAD_LIMIT_BYTES, JDM_DATABASE_PATH, JDM_OUTPUT_DIRECTORY, int) or JDM_DOWNLOAD_LIMIT_BYTES <= 0:
+    if not isinstance(JDM_DOWNLOAD_LIMIT_BYTES, int) or JDM_DOWNLOAD_LIMIT_BYTES <= 0:
         raise ValueError("JDM_DOWNLOAD_LIMIT_BYTES must be positive.")
     request = Request(JDM_DATABASE_URL, headers={
         "User-Agent": "AccountCleanup-JDM/0.5.0", "Accept": "application/json, text/plain",
