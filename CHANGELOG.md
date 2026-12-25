@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a unified `accountsweeper.py` entry point with `--find`, `--enrich` and `--all`; optionally enrich all finder exports.
+- Split the configuration into `config_finder.py` and `config_jdm.py`, with shared helpers in `utils.py`.
+- Simplify the README around the typical user workflow.
+
 - Remove legacy CSV migration and German CLI and service-mapping aliases.
 - Use the current AccountSweeper domain columns for JustDeleteMe enrichment.
 - Align documentation and console branding with the AccountSweeper repository.

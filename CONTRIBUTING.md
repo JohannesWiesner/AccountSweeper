@@ -15,7 +15,7 @@ synthetic MBOX messages or a minimal synthetic JustDeleteMe JSON record.
 - Keep local scanning and reference-data downloads separate.
 - Use the current CSV schema and preserve manually edited columns.
 - Add short docstrings to new functions and document any configuration changes.
-- New languages and phrases belong in `SEARCH_PATTERNS` in `config.py`. Use existing
+- New languages and phrases belong in `SEARCH_PATTERNS` in `config_finder.py`. Use existing
   category names or update the classifier and tests when changing the schema.
 - Avoid new network calls involving email-derived data or automatic account deletion.
 - The root `.gitignore` is an explicit allowlist. Add only intended source files
