@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Account Finder contributors
-"""Account Cleanup 0.5.0 — local, multilingual MBOX account discovery.
+"""AccountSweeper 0.5.0 — local, multilingual MBOX account discovery.
 Python standard library only. Never connects to an email server or modifies mail.
 
 Examples:
@@ -11,7 +11,6 @@ Examples:
   python3 find_accounts.py INBOX --mapping data/services.csv --output results
 
 Custom service mappings: UTF-8 semicolon-separated CSV, columns Domain;Service.
-Legacy German mapping headers are also accepted.
 
 MIT License: Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files, to deal in the
@@ -308,13 +307,12 @@ def read_labels(path):
     if path:
         with path.open(encoding="utf-8-sig",newline="") as f:
             reader=csv.DictReader(f,delimiter=";")
-            service_field = "Service" if reader.fieldnames and "Service" in reader.fieldnames else "Dienst"
-            if not reader.fieldnames or not {"Domain",service_field}.issubset(reader.fieldnames):
+            if not reader.fieldnames or not {"Domain","Service"}.issubset(reader.fieldnames):
                 raise ValueError("Mapping file requires Domain;Service columns.")
             for row in reader:
                 d=row["Domain"].strip().lower()
-                if VALID_DOMAIN.fullmatch(d) and row[service_field].strip():
-                    labels[d]=row[service_field].strip()
+                if VALID_DOMAIN.fullmatch(d) and row["Service"].strip():
+                    labels[d]=row["Service"].strip()
     return labels
 
 # Fixed data schema. Preferred order is configured in config.py.
@@ -419,6 +417,9 @@ def selftest():
                 m.set_content(body)
                 b.add(m)
             b.close()
+        mapping = p/"services.csv"
+        mapping.write_text("Domain;Service\nexample.com;Example Service\n", encoding="utf-8")
+        assert read_labels(mapping)["example.com"] == "Example Service"
         originals=[f.read_bytes() for f in files]
         groups,raw,stats=analyze(files)
         assert stats["duplicates"]==2 and stats["analysed"]==8 and not stats["read_errors"],stats
@@ -465,8 +466,8 @@ def main():
     """Parse command-line arguments and orchestrate local export."""
     parser=argparse.ArgumentParser(description=__doc__.split("MIT License:")[0],formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mbox",nargs="*",type=Path,help="One or more MBOX files (not directories)")
-    parser.add_argument("--output","--ausgabe",dest="output",type=Path,default=Path("results"),help="New output directory (default: results)")
-    parser.add_argument("--mapping","--zuordnung",dest="mapping",type=Path,help="Optional local service mapping CSV (Domain;Service)")
+    parser.add_argument("--output",type=Path,default=Path("results"),help="New output directory (default: results)")
+    parser.add_argument("--mapping",type=Path,help="Optional local service mapping CSV (Domain;Service)")
     parser.add_argument("--selftest",action="store_true",help="Run tests using synthetic email only")
     args=parser.parse_args()
     if args.selftest:
@@ -494,7 +495,7 @@ def main():
     except (OSError,ValueError) as e:
         print(f"Error: {e}",file=sys.stderr)
         return 1
-    print(f"\nAccount Cleanup {VERSION} — local statistics:")
+    print(f"\nAccountSweeper {VERSION} — local statistics:")
     for k in ("read","analysed","duplicates","locally_deleted","missing_domain","read_errors","clipped_messages"):
         print(f"  {k}: {stats[k]}")
     print(f"  Sender domains: {len(raw)}")

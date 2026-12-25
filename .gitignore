@@ -9,7 +9,6 @@
 !/CONTRIBUTING.md
 !/SECURITY.md
 !/config.py
-!/legacy_schema.py
 !/find_accounts.py
 !/enrich_with_jdm.py
 !/tests/
@@ -52,7 +51,6 @@ venv/
 *.gz
 data/
 results*/
-ergebnisse*/
 private/
 mail/
 maildir/

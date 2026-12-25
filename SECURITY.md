@@ -1,6 +1,6 @@
 # Security policy
 
-Account Cleanup processes potentially sensitive local data. Privacy issues,
+AccountSweeper processes potentially sensitive local data. Privacy issues,
 unsafe parsing, formula injection, unsafe link handling and unexpected network
 transmission are particularly relevant.
 

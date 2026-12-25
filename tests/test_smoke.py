@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SmokeTests(unittest.TestCase):
-    """Run the two self-contained suites and verify English CLI aliases."""
+    """Run the two self-contained suites and verify the current CLI options."""
 
     def run_script(self, script, *args):
         """Invoke a script from the repository root and capture its output."""
@@ -29,14 +29,13 @@ class SmokeTests(unittest.TestCase):
         """Exercise synthetic JDM matching, CSV preservation and mocked downloads."""
         self.run_script("enrich_with_jdm.py", "--selftest")
 
-    def test_english_cli_aliases(self):
-        """Both old and English command-line options appear in CLI help."""
+    def test_cli_options(self):
+        """Check the current command-line options in CLI help."""
         finder = self.run_script("find_accounts.py", "--help")
         self.assertIn("--output", finder)
-        self.assertIn("--ausgabe", finder)
         self.assertIn("--mapping", finder)
         jdm = self.run_script("enrich_with_jdm.py", "--help")
-        for option in ("--database", "--output", "--refresh", "--offline", "--datenbank"):
+        for option in ("--database", "--output", "--refresh", "--offline"):
             self.assertIn(option, jdm)
 
 
