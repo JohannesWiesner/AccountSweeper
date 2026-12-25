@@ -6,7 +6,7 @@ AccountSweeper is a free, open-source Python tool for reducing your digital foot
 
 ## Features
 
-- Scan local MBOX files from Thunderbird, Gmail Takeout and other MBOX exports.
+- Scan local MBOX files or automatically discover them in directories, including Thunderbird and other mail exports.
 - Recognise account-related messages in 11 languages.
 - Prioritise potential accounts and deduplicate overlapping archives.
 - Add deletion links, difficulty ratings and instructions from JustDeleteMe.
@@ -15,14 +15,16 @@ AccountSweeper is a free, open-source Python tool for reducing your digital foot
 
 ## Installation
 
-You need Python 3.11 or newer and a local MBOX archive.
+You need Python 3.11 or newer and local email archives in MBOX format.
 
 ```bash
 git clone https://github.com/JohannesWiesner/AccountSweeper.git
 cd AccountSweeper
 ```
 
-For Gmail, export your mail with Google Takeout, or fully synchronise Thunderbird and close it before reading its local mailbox files. Use the actual MBOX file, not the Thunderbird profile directory. Thunderbird mailbox files may have no extension.
+AccountSweeper reads local email archives in MBOX format, independent of the email provider. Use archives exported by your provider (e.g. Google Takeout) or mailbox files stored by Thunderbird. When using Thunderbird, fully synchronise your emails and close it before scanning. Mailbox files do not need a `.mbox` extension.
+
+For Gmail, prefer the fully synchronised **All Mail** mailbox (called *Alle Nachrichten* in German) when available. It includes received, sent and archived mail, excluding Spam and Trash, and avoids scanning overlapping labels.
 
 ## Quick start
 
@@ -31,6 +33,14 @@ Run both account discovery and deletion-information lookup in one command:
 ```bash
 python3 accountsweeper.py --all "/path/to/INBOX"
 ```
+
+Or point AccountSweeper at a mailbox directory, such as Thunderbird's `ImapMail` directory:
+
+```bash
+python3 accountsweeper.py --all "/path/to/ImapMail/"
+```
+
+One or more files, directories, or a mixture of both can be supplied. Directories are searched recursively; nonempty MBOX files are recognised by their content, not their extension. Index files and configured non-mail files are ignored, and symbolic links are not followed during discovery. The selected mailboxes are listed before scanning. Explicitly supplied unrecognised or empty files produce an error.
 
 On Windows, use `py -3` instead of `python3` if needed.
 
@@ -82,8 +92,10 @@ Edit these files to customise the two stages:
 
 | File | Settings |
 | --- | --- |
-| `config_finder.py` | Multilingual patterns, scoring, grouping, CSV columns |
+| `config_finder.py` | Mailbox discovery exclusions, multilingual patterns, scoring, grouping, CSV columns |
 | `config_jdm.py` | Database path, automatic download, language, matching, CSV columns |
+
+To customise recursive discovery, edit `MBOX_EXCLUDE_FILE_PATTERNS` or `MBOX_EXCLUDE_DIRECTORY_PATTERNS` (case-insensitive filename/directory glob patterns). These apply to directory searches; explicitly supplied regular files are still checked by content.
 
 For example, set `FINDER_OUTPUT_COLUMNS` or `JDM_OUTPUT_COLUMNS` to a list of the exact columns you want, in your preferred order. Set the corresponding `*_EXCLUDE_COLUMNS` to hide specific columns. Keep either `Domain Group / Sender Domain` or `Original Sender Domains` in finder exports for the JDM step.
 
@@ -91,6 +103,7 @@ For example, set `FINDER_OUTPUT_COLUMNS` or `JDM_OUTPUT_COLUMNS` to a list of th
 
 - Email scanning and domain matching run locally; only the optional public JustDeleteMe dataset is downloaded. No mailbox, personal address or sender domain is sent to a third party by the tool.
 - Source archives and CSVs remain unchanged. Keep your account lists private and out of public repositories.
+- MBOX detection checks a bounded first-message header; malformed archives may be missed. Unreadable paths discovered in directories produce warnings.
 - Scores are heuristic: candidates may not be real or active accounts, and accounts without surviving emails may be missed.
 - AccountSweeper does not log in, send deletion requests, or delete accounts automatically. Verify the provider and deletion URL, save important data and check subscriptions or dependent logins before closing an account.
 

@@ -7,6 +7,7 @@ Python standard library only. Never connects to an email server or modifies mail
 Examples:
   python3 find_accounts.py "/path/to/All Mail" --output results
   python3 find_accounts.py INBOX "All Mail" --output results
+  python3 find_accounts.py "/path/to/mailboxes/" --output results
   python3 find_accounts.py --selftest
   python3 find_accounts.py INBOX --mapping data/services.csv --output results
 
@@ -29,10 +30,12 @@ THE SOFTWARE.
 """
 import argparse
 import csv
+import fnmatch
 import hashlib
 import html
 import os
 import re
+import stat
 import sys
 import unicodedata
 from collections import Counter
@@ -47,6 +50,7 @@ from config_finder import (
     QUOTED_REPLY_PATTERN, LIMIT, BODY_LIMIT, PREFIXES, MULTISUFFIX,
     FINDER_SHARED_DOMAINS as SHARED, LABELS, FINDER_COLUMN_ORDER,
     FINDER_OUTPUT_COLUMNS, FINDER_EXCLUDE_COLUMNS, FINDER_OUTPUT_DIRECTORY,
+    MBOX_EXCLUDE_FILE_PATTERNS, MBOX_EXCLUDE_DIRECTORY_PATTERNS, MBOX_PROBE_LIMIT,
 )
 
 from utils import DOMAIN_PATTERN, select_columns
@@ -104,6 +108,137 @@ def domain_group(domain):
     if root in SHARED or any(domain.endswith("."+x) for x in SHARED):
         return domain
     return root if all(p in PREFIXES for p in parts[:-root_size]) else domain
+
+# Common RFC message header fields. A Unix envelope plus a valid header
+# block is stronger evidence of MBOX than either a suffix or "From " alone.
+MBOX_HEADER_FIELD = re.compile(rb"^([!-9;-~]+):")
+MBOX_MESSAGE_FIELDS = {
+    b"from", b"to", b"subject", b"date", b"message-id", b"received",
+    b"return-path", b"mime-version", b"content-type",
+}
+
+
+def is_mbox_file(path):
+    """Recognise a mailbox from a bounded envelope and first message header."""
+    with path.open("rb") as stream:
+        first = stream.readline(min(MBOX_PROBE_LIMIT, 4096))
+        if not first.startswith(b"From ") or not first.endswith(b"\n"):
+            return False
+        remaining = MBOX_PROBE_LIMIT - len(first)
+        have_field = have_message_field = False
+        while remaining > 0:
+            line = stream.readline(remaining)
+            remaining -= len(line)
+            if line in (b"\n", b"\r\n"):
+                return have_message_field
+            if not line.endswith(b"\n") or b"\x00" in line:
+                return False
+            if line.startswith((b" ", b"\t")):
+                if not have_field:
+                    return False
+                continue
+            match = MBOX_HEADER_FIELD.match(line)
+            if not match:
+                return False
+            have_field = True
+            if match.group(1).lower() in MBOX_MESSAGE_FIELDS:
+                have_message_field = True
+        return False
+
+
+def is_link(info):
+    """Identify symbolic links and Windows reparse points without following them."""
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
+def matches_exclusion(name, patterns):
+    """Match case-insensitive glob patterns against a single path component."""
+    return any(fnmatch.fnmatchcase(name.casefold(), p.casefold()) for p in patterns)
+
+
+def discover_mbox_files(inputs):
+    """Resolve explicit files and recursively find MBOX files in supplied directories."""
+    if not isinstance(MBOX_PROBE_LIMIT, int) or MBOX_PROBE_LIMIT < 1024:
+        raise ValueError("MBOX_PROBE_LIMIT must be an integer of at least 1024 bytes.")
+    found = []
+    seen = set()
+    visited_dirs = set()
+
+    def identity(path, info):
+        """Use file identity where available, or a canonical path as fallback."""
+        return (info.st_dev, info.st_ino) if info.st_ino else path.resolve()
+
+    def warn(exc):
+        """Warn about unreadable discovered paths without silently omitting them."""
+        print(f"Warning: could not inspect {exc.filename!r}: {exc.strerror}", file=sys.stderr)
+
+    def add_file(path, info, explicit=False):
+        """Add a regular, nonempty mailbox once; reject invalid explicit files."""
+        key = identity(path, info)
+        if key in seen:
+            return
+        if not info.st_size or not is_mbox_file(path):
+            if explicit:
+                raise ValueError(f"Not a recognised nonempty MBOX file: {str(path)!r}")
+            return
+        seen.add(key)
+        found.append(path)
+
+    for supplied in inputs:
+        path = supplied.expanduser()
+        info = path.lstat()
+        if is_link(info):
+            raise ValueError(f"Symbolic links and reparse points are not followed: {str(path)!r}")
+        if stat.S_ISREG(info.st_mode):
+            add_file(path, info, explicit=True)
+            continue
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError(f"Expected a regular MBOX file or directory: {str(path)!r}")
+
+        for root, dirs, names in os.walk(path, topdown=True, onerror=warn, followlinks=False):
+            folder = Path(root)
+            try:
+                folder_info = folder.lstat()
+                if is_link(folder_info) or not stat.S_ISDIR(folder_info.st_mode):
+                    dirs[:] = []
+                    continue
+                key = identity(folder, folder_info)
+                if key in visited_dirs:
+                    dirs[:] = []
+                    continue
+                visited_dirs.add(key)
+            except OSError as exc:
+                warn(exc)
+                dirs[:] = []
+                continue
+            allowed_dirs = []
+            for name in sorted(dirs):
+                if matches_exclusion(name, MBOX_EXCLUDE_DIRECTORY_PATTERNS):
+                    continue
+                try:
+                    child_info = (folder / name).lstat()
+                    if stat.S_ISDIR(child_info.st_mode) and not is_link(child_info):
+                        allowed_dirs.append(name)
+                except OSError as exc:
+                    warn(exc)
+            dirs[:] = allowed_dirs
+            for name in sorted(names):
+                if matches_exclusion(name, MBOX_EXCLUDE_FILE_PATTERNS):
+                    continue
+                candidate = folder / name
+                try:
+                    candidate_info = candidate.lstat()
+                    if stat.S_ISREG(candidate_info.st_mode) and not is_link(candidate_info):
+                        add_file(candidate, candidate_info)
+                except OSError as exc:
+                    warn(exc)
+    if not found:
+        raise ValueError("No nonempty MBOX files found in the supplied paths.")
+    return found
+
 
 def mbox_messages(path):
     # Read-only access. Per-message size limit; large attachments are skipped.
@@ -468,7 +603,7 @@ def selftest():
 def main(argv=None):
     """Parse command-line arguments and run the local finder."""
     parser=argparse.ArgumentParser(description=__doc__.split("MIT License:")[0],formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("mbox",nargs="*",type=Path,help="One or more MBOX files (not directories)")
+    parser.add_argument("mbox",nargs="*",type=Path,help="One or more MBOX files or directories (searched recursively)")
     parser.add_argument("--output",type=Path,default=FINDER_OUTPUT_DIRECTORY,help=f"New output directory (default: {FINDER_OUTPUT_DIRECTORY})")
     parser.add_argument("--mapping",type=Path,help="Optional local service mapping CSV (Domain;Service)")
     parser.add_argument("--selftest",action="store_true",help="Run tests using synthetic email only")
@@ -476,18 +611,16 @@ def main(argv=None):
     if args.selftest:
         selftest()
         return 0
-    if not args.mbox or any(not p.expanduser().is_file() for p in args.mbox):
-        parser.error("Provide at least one existing MBOX file.")
+    if not args.mbox:
+        parser.error("Provide at least one MBOX file or directory.")
     return run_finder(args.mbox, args.output, args.mapping)
 
 def run_finder(paths, output=FINDER_OUTPUT_DIRECTORY, mapping=None, *, require_domain=False):
-    """Analyse local MBOX files and write all three finder exports."""
+    """Discover and analyse local MBOX files, then write the three exports."""
     paths = [p.expanduser() for p in paths]
     dest = output.expanduser()
     os.umask(0o077)
     try:
-        if not paths or any(not p.is_file() for p in paths):
-            raise ValueError("Provide at least one existing MBOX file.")
         if dest.exists() or dest.is_symlink():
             raise ValueError("Output directory already exists. Choose a new name.")
         columns = select_columns(FINDER_FIELDS,FINDER_COLUMN_ORDER,FINDER_OUTPUT_COLUMNS,FINDER_EXCLUDE_COLUMNS,strict=True)
@@ -498,6 +631,10 @@ def run_finder(paths, output=FINDER_OUTPUT_DIRECTORY, mapping=None, *, require_d
         elif "Original Sender Domains" not in columns:
             print("Note: without original sender domains, later JDM matching may be less precise.",file=sys.stderr)
         labels=read_labels(mapping.expanduser() if mapping else None)
+        paths=discover_mbox_files(paths)
+        print(f"Found {len(paths)} nonempty MBOX file(s) to analyse:", flush=True)
+        for index, path in enumerate(paths, 1):
+            print(f"  {index}: {str(path)!r}", flush=True)
         groups,raw,stats=analyze(paths)
         dest.mkdir(parents=True,exist_ok=False)
         write_csv(dest/FINDER_EXPORT_NAMES[0],csv_rows(groups,25,labels))

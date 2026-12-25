@@ -19,10 +19,10 @@ def main(argv=None):
                "accountsweeper.py --enrich results/account_candidates.csv",
     )
     modes = parser.add_mutually_exclusive_group(required=True)
-    modes.add_argument("--find", action="store_true", help="Analyse one or more local MBOX files.")
+    modes.add_argument("--find", action="store_true", help="Analyse local MBOX files or recursively search directories.")
     modes.add_argument("--enrich", action="store_true", help="Enrich one or more existing CSV files with JustDeleteMe.")
-    modes.add_argument("--all", action="store_true", help="Analyse MBOX files and enrich the account candidates.")
-    parser.add_argument("inputs", nargs="+", type=Path, help="Local MBOX files for --find/--all, CSV files for --enrich.")
+    modes.add_argument("--all", action="store_true", help="Find MBOX files, analyse them and enrich the account candidates.")
+    parser.add_argument("inputs", nargs="+", type=Path, help="MBOX files or directories for --find/--all, CSV files for --enrich.")
     parser.add_argument("--output", type=Path, help="Output directory (default: results for --find/--all; results_jdm for --enrich).")
     parser.add_argument("--mapping", type=Path, help="Optional service mapping CSV for --find or --all (Domain;Service).")
     parser.add_argument("--database", type=Path, help="Local JDM JSON file for --enrich or --all (default: data/justdeleteme.json).")

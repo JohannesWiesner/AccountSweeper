@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Automatically discover nonempty local MBOX files recursively from supplied directories, including extensionless mailboxes, and allow mixed file/directory inputs.
+- Add configurable discovery exclusions, bounded content-based detection, duplicate-file prevention and a pre-scan mailbox list.
+- Update the README with provider-independent mailbox guidance and the Gmail All Mail recommendation.
+
 - Add a unified `accountsweeper.py` entry point with `--find`, `--enrich` and `--all`; optionally enrich all finder exports.
 - Split the configuration into `config_finder.py` and `config_jdm.py`, with shared helpers in `utils.py`.
 - Simplify the README around the typical user workflow.

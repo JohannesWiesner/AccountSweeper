@@ -132,5 +132,103 @@ class SmokeTests(unittest.TestCase):
             self.assertEqual(archive.read_bytes(), original)
 
 
+    def test_recursive_mbox_discovery(self):
+        """Detect real mailboxes by content, skip metadata, and deduplicate inputs."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            mail = root / "ImapMail"
+            account = mail / "imap.example.com"
+            nested = account / "[Google Mail].sbd"
+            nested.mkdir(parents=True)
+            excluded = account / "cache2"
+            excluded.mkdir()
+
+            def make_mailbox(path, sender):
+                """Write one synthetic registration message to an MBOX file."""
+                msg = EmailMessage()
+                msg["From"] = sender
+                msg["Subject"] = "Your account has been created"
+                msg["Date"] = "Wed, 18 Dec 2024 12:00:00 +0000"
+                msg["Message-ID"] = f"<{sender}>"
+                msg.set_content("Welcome.")
+                box = mailbox.mbox(path)
+                box.add(msg)
+                box.close()
+
+            inbox = account / "INBOX"
+            make_mailbox(inbox, "accounts@example.com")
+            archive = nested / "Alle Nachrichten"
+            archive.write_bytes(inbox.read_bytes())  # Same message, distinct physical mailbox.
+            unusual = nested / "archive.custom"
+            make_mailbox(unusual, "accounts@example.net")
+
+            # Valid contents with a known excluded name are skipped in directory scans.
+            make_mailbox(account / "INBOX.MSF", "accounts@index.example")
+            make_mailbox(excluded / "INBOX", "accounts@cache.example")
+            (account / "logins.json").write_text('{"fictional":true}', encoding="utf-8")
+            (account / "empty.mbox").touch()
+            (account / "fake.mbox").write_bytes(b"From hello\nThis is not an email.\n")
+            (account / "message.eml").write_text("From: person@example.org\nSubject: Welcome\n\nhello", encoding="utf-8")
+            (account / "long.mbox").write_bytes(b"From " + b"x" * 100000)
+
+            outside = root / "outside"
+            outside.mkdir()
+            external_mail = outside / "external"
+            make_mailbox(external_mail, "accounts@outside.example")
+            link_path = account / "linked-mail"
+            dir_link = account / "linked-dir"
+            symlink_created = False
+            try:
+                link_path.symlink_to(external_mail)
+                dir_link.symlink_to(outside, target_is_directory=True)
+                symlink_created = True
+            except (OSError, NotImplementedError):
+                # Creating symlinks requires extra privileges on some Windows hosts.
+                pass
+
+            originals = {p: p.read_bytes() for p in (inbox, archive, unusual, external_mail)}
+            db = root / "jdm.json"
+            db.write_text(json.dumps([{"name": "Example", "domains": ["example.com"],
+                                       "difficulty": "easy", "url": "https://example.com/delete"}]),
+                          encoding="utf-8")
+            result = root / "results"
+            output = self.run_script(
+                "accountsweeper.py", "--all", str(mail), str(inbox), str(nested),
+                "--offline", "--database", str(db), "--output", str(result),
+            )
+            self.assertIn("Found 3 nonempty MBOX file(s)", output)
+            self.assertIn("duplicates: 1", output)
+            with (result / "account_candidates_jdm.csv").open(encoding="utf-8-sig", newline="") as file:
+                rows = list(csv.DictReader(file, delimiter=";"))
+            self.assertEqual({row["Domain Group / Sender Domain"] for row in rows},
+                             {"example.com", "example.net"})
+            self.assertEqual({p: p.read_bytes() for p in originals}, originals)
+            self.assertEqual({row["JDM Match"] for row in rows}, {"Match", "No match"})
+
+            # Standalone finder can also discover directories.
+            standalone = root / "standalone"
+            self.run_script("find_accounts.py", str(nested), "--output", str(standalone))
+            self.assertTrue((standalone / "account_candidates.csv").is_file())
+
+            # An explicitly supplied valid MBOX is checked by content, even with an excluded suffix.
+            direct = root / "direct"
+            self.run_script("accountsweeper.py", "--find", str(account / "INBOX.MSF"), "--output", str(direct))
+            with (direct / "account_candidates.csv").open(encoding="utf-8-sig", newline="") as file:
+                self.assertEqual(next(csv.DictReader(file, delimiter=";"))["Domain Group / Sender Domain"],
+                                 "index.example")
+
+            # Explicit invalid inputs and directories without MBOX files must fail cleanly.
+            empty_dir = root / "empty"
+            empty_dir.mkdir()
+            invalid_inputs = [account / "fake.mbox", account / "empty.mbox", empty_dir, root / "missing"]
+            if symlink_created:
+                invalid_inputs.extend([link_path, dir_link])
+            for n, invalid in enumerate(invalid_inputs):
+                with self.subTest(path=invalid.name):
+                    target = root / f"invalid{n}"
+                    self.run_script("accountsweeper.py", "--find", str(invalid), "--output", str(target), expected=1)
+                    self.assertFalse(target.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

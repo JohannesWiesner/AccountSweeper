@@ -9,6 +9,19 @@ from pathlib import Path
 
 FINDER_OUTPUT_DIRECTORY = Path("results")
 
+# Recursive mailbox discovery: case-insensitive filename/directory glob patterns.
+# These exclusions apply only to files found inside a directory, not explicitly
+# supplied mailbox files. Do not exclude mail folders solely by their names.
+MBOX_EXCLUDE_FILE_PATTERNS = [
+    "*.msf", "*.sqlite", "*.sqlite-*", "*.sqlite3", "*.sqlite3-*", "*.db",
+    "*.json", "*.jsonlz4", "*.js", "*.ini", "*.dat", "*.log", "*.lock",
+    "*.key", "*.pem", "*.csv", "*.tsv", "*.eml", "*.pst", "*.ost",
+]
+MBOX_EXCLUDE_DIRECTORY_PATTERNS = [".git", "__pycache__", "cache2", "startupCache"]
+
+# Maximum bytes of the first message header inspected to identify a mailbox.
+MBOX_PROBE_LIMIT = 64 * 1024
+
 # ----- 1. CSV column order and selection -----
 # Use column names exactly as they appear in the CSV header.
 # Unlisted columns are appended; unknown or duplicate names raise an error.
