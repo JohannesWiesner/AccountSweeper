@@ -1,0 +1,18 @@
+# Changelog
+
+## 0.5.0
+
+- English comments, docstrings, CLI messages, evidence categories, generated status values, CSV headers and standard output filenames.
+- All multilingual recognition phrases retained unchanged.
+- Legacy German CSV migration during JDM enrichment, preserving manual values.
+- English/default JustDeleteMe instructions, with configurable language preference.
+
+## 0.4.0
+
+- Initial repository-ready release under the name Account Cleanup.
+- Local MBOX account discovery, multilingual search patterns and deduplication.
+- Separate local JustDeleteMe CSV enrichment with optional missing-database download.
+- Configurable CSV column order, selection and exclusion.
+- Explicit offline mode, conservative domain matching and no automatic account deletion.
+- English documentation and CLI option aliases; previous German CLI flags and CSV schema retained.
+- Synthetic self-tests, GitHub Actions workflow, MIT license and a privacy-focused source allowlist.
