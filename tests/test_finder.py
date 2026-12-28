@@ -8,8 +8,11 @@ from pathlib import Path
 
 from find_accounts import (
     FINDER_FIELDS, LABELS, SEARCH_PATTERNS, analyze, csv_rows, detect,
-    domain_group, read_labels, score, status, write_csv,
+    domain_group, read_labels, score, status,
 )
+
+from utils import select_columns, write_csv
+
 
 class FinderTests(unittest.TestCase):
     def test_multilingual_patterns_and_grouping(self):
@@ -75,34 +78,40 @@ class FinderTests(unittest.TestCase):
             self.assertLess(score(groups['guest.example']), 25)
             self.assertTrue(status(groups['request.example']).startswith('Deletion request'))
             self.assertEqual([f.read_bytes() for f in files], originals)
-            write_csv(p/"test.csv",csv_rows(groups,25,LABELS,output_columns=None,exclude_columns=[]))
-            with (p/"test.csv").open(encoding="utf-8-sig", newline="") as stream:
+            records = list(csv_rows(groups, 25, LABELS))
+            write_csv(p / "test.csv", FINDER_FIELDS, records)
+            with (p / "test.csv").open(encoding="utf-8-sig", newline="") as stream:
                 rows = list(csv.DictReader(stream, delimiter=";"))
             self.assertEqual(len(rows), 3, rows)
-            self.assertEqual(rows[0]['Original Sender Domains'], 'example.com | mail.example.com')
+            self.assertEqual(rows[0]["Original Sender Domains"], "example.com | mail.example.com")
             # Change the order without losing values or columns.
-            custom = list(csv_rows(groups,25,LABELS,["Score","Notes"],output_columns=None,exclude_columns=[]))
-            self.assertEqual(custom[0][:2], ['Score', 'Notes'])
-            self.assertEqual(set(custom[0]), set(FINDER_FIELDS))
-            self.assertEqual(dict(zip(custom[0], custom[1]))['Original Sender Domains'], rows[0]['Original Sender Domains'])
-            self.assertEqual(str(dict(zip(custom[0], custom[1]))['Score']), rows[0]['Score'])
-            selected = list(csv_rows(groups,25,LABELS,output_columns=["Score","Service (Suggested)"],exclude_columns=[]))
-            self.assertTrue(selected[0] == ['Score', 'Service (Suggested)'] and selected[1][0] == 95)
-            excluded = list(csv_rows(groups,25,LABELS,output_columns=None,exclude_columns=["Notes","Score"]))
-            self.assertEqual(set(excluded[0]), set(FINDER_FIELDS) - {'Notes', 'Score'})
-            # A written CSV contains only the selected columns.
-            write_csv(p/"selected.csv",iter(selected))
-            with (p/"selected.csv").open(encoding="utf-8-sig",newline="") as f:
-                self.assertEqual(next(csv.reader(f, delimiter=';')), selected[0])
-            for invalid_selection in ([],["Unknown column"],["Score","Score"]):
-                try:
-                    list(csv_rows(groups,25,LABELS,output_columns=invalid_selection,exclude_columns=[]))
-                    raise AssertionError("Invalid column selection accepted")
-                except ValueError:
-                    pass
-            for invalid in (["Score","Score"],["Unknown column"]):
-                try:
-                    list(csv_rows(groups,25,LABELS,invalid,output_columns=None,exclude_columns=[]))
-                    raise AssertionError("Invalid column order accepted")
-                except ValueError:
-                    pass
+            custom = select_columns(FINDER_FIELDS, ["Score", "Notes"], strict=True)
+            self.assertEqual(custom[:2], ["Score", "Notes"])
+            self.assertEqual(set(custom), set(FINDER_FIELDS))
+            write_csv(p / "custom.csv", custom, records)
+            with (p / "custom.csv").open(encoding="utf-8-sig", newline="") as stream:
+                self.assertEqual(list(csv.DictReader(stream, delimiter=";")), rows)
+
+            selected = select_columns(FINDER_FIELDS, [], ["Score", "Service (Suggested)"], strict=True)
+            self.assertEqual(selected, ["Score", "Service (Suggested)"])
+            self.assertEqual(records[0]["Score"], 95)
+            excluded = select_columns(FINDER_FIELDS, [], exclude=["Notes", "Score"], strict=True)
+            self.assertEqual(set(excluded), set(FINDER_FIELDS) - {"Notes", "Score"})
+            write_csv(p / "selected.csv", selected, records)
+            with (p / "selected.csv").open(encoding="utf-8-sig", newline="") as stream:
+                reader = csv.DictReader(stream, delimiter=";")
+                self.assertEqual(reader.fieldnames, selected)
+                self.assertEqual(next(reader)["Score"], "95")
+            for invalid in ([], ["Unknown column"], ["Score", "Score"]):
+                with self.subTest(selection=invalid), self.assertRaises(ValueError):
+                    select_columns(FINDER_FIELDS, [], invalid, strict=True)
+            for invalid in (["Score", "Score"], ["Unknown column"]):
+                with self.subTest(order=invalid), self.assertRaises(ValueError):
+                    select_columns(FINDER_FIELDS, invalid, strict=True)
+
+    def test_formula_protection_of_finder_labels(self):
+        from find_accounts import new_row
+
+        labels = {"example.com": "=1+1"}
+        row = next(csv_rows({"example.com": new_row()}, 0, labels))
+        self.assertEqual(row["Service (Suggested)"], "'=1+1")

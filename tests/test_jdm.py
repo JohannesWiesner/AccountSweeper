@@ -8,9 +8,9 @@ from tempfile import TemporaryDirectory
 from enrich_with_jdm import (
     GROUP_HEADER, ORIGINAL_HEADER, JDM_FIELDS, MANUAL_FIELDS, JDM_COLUMN_ORDER,
     JDM_DATABASE_URL, dataset, ensure_database, is_official_url, match_row,
-    payload, prepare, safe_cell, safe_url, write_csv,
+    payload, prepare, read_csv, safe_url,
 )
-from utils import ordered_columns
+from utils import ordered_columns, safe_cell, write_csv
 
 class JDMTests(unittest.TestCase):
     def test_matching_csv_and_downloads(self):
@@ -131,3 +131,27 @@ class JDMTests(unittest.TestCase):
             self.assertTrue(is_official_url(JDM_DATABASE_URL))
             self.assertFalse(is_official_url('https://evil.example/jdm-contrib/jdm/master/_data/sites.json'))
             self.assertFalse(is_official_url('http://raw.githubusercontent.com/jdm-contrib/jdm/master/_data/sites.json'))
+
+
+    def test_reject_malformed_csv_records(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "invalid.csv"
+            for body in ("example.com", "example.com;note;extra"):
+                with self.subTest(body=body):
+                    path.write_text(f"{GROUP_HEADER};Notes\n{body}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "Invalid column count"):
+                        read_csv(path)
+
+    def test_equivalent_jdm_variants(self):
+        from enrich_with_jdm import build_index
+
+        entries = [
+            {"name": "Example", "domains": ["example.com"], "url": "https://example.com/delete"},
+            {"name": "example", "domains": ["mail.example.com"], "url": "https://example.com/delete"},
+        ]
+        index, records, _ = build_index(json.dumps(entries).encode("utf-8"))
+        row = {ORIGINAL_HEADER: "example.com | mail.example.com"}
+        result = match_row(row, index, records, "digest", "date")
+        self.assertEqual(result["JDM Match"], "Match")
+        self.assertEqual(result["JDM Service (Suggested)"], "Example")
+        self.assertEqual(result["JDM Deletion URL"], "https://example.com/delete")

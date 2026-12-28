@@ -52,10 +52,12 @@ from config_jdm import (
     JDM_PREFERRED_LANGUAGE, JDM_AUTO_DOWNLOAD, JDM_DATABASE_URL, JDM_DOWNLOAD_TIMEOUT_SECONDS, JDM_DOWNLOAD_LIMIT_BYTES, JDM_DATABASE_PATH, JDM_OUTPUT_DIRECTORY,
 )
 
-from utils import DOMAIN_PATTERN, select_columns
+from utils import (
+    GROUP_HEADER, ORIGINAL_HEADER, is_shared_domain, normalize_domain,
+    safe_cell, select_columns, write_csv,
+)
 
 VERSION = "0.5.0"
-DOMAIN_RE = re.compile(DOMAIN_PATTERN)
 EMAIL_RE = re.compile(EMAIL_PATTERN)
 JDM_FIELDS = [
     "JDM Match", "JDM Service (Suggested)", "JDM Candidates",
@@ -65,30 +67,17 @@ JDM_FIELDS = [
     "JDM Local File Date", "JDM Snapshot ID",
 ]
 MANUAL_FIELDS = ["Deletion Requested On", "Deletion Confirmed On"]
-GROUP_HEADER = "Domain Group / Sender Domain"
-ORIGINAL_HEADER = "Original Sender Domains"
 # Senders on shared email/delivery domains do not establish an account
 # at the mail provider. Do not suggest a deletion URL for these domains.
 # Common multi-part public suffixes; not a full public suffix list.
 
 def domain(value):
     """Normalise only valid domains, never arbitrary text or email addresses."""
-    if not isinstance(value, str):
-        return ""
-    value = value.strip().rstrip(".").lower()
-    try:
-        value = value.encode("idna").decode("ascii")
-    except UnicodeError:
-        return ""
-    if not DOMAIN_RE.fullmatch(value) or value in PUBLIC_SUFFIXES:
-        return ""
-    if value.rsplit(".", 1)[-1].isdigit():
+    value = normalize_domain(value)
+    if not value or value in PUBLIC_SUFFIXES or value.rsplit(".", 1)[-1].isdigit():
         return ""
     return value
 
-def shared(d):
-    """Recognise shared email, delivery and hosting domains."""
-    return any(d == suffix or d.endswith("."+suffix) for suffix in SHARED)
 
 def build_index(raw):
     """Validate JSON and index valid service domains."""
@@ -198,14 +187,14 @@ def lookup(d, index):
     # Prefer exact matches, then the longest known parent domain.
     # A dot boundary prevents matching notexample.com to example.com.
     """Look up exact matches and the longest matching parent domain."""
-    if shared(d):
+    if is_shared_domain(d, SHARED):
         return set(), "", "shared"
     if d in index:
         return index[d], d, "exact"
     labels = d.split(".")
     for start in range(1, len(labels)-1):
         parent = ".".join(labels[start:])
-        if parent in PUBLIC_SUFFIXES or shared(parent):
+        if parent in PUBLIC_SUFFIXES or is_shared_domain(parent, SHARED):
             continue
         if parent in index:
             return index[parent], parent, "parent"
@@ -304,18 +293,16 @@ def match_row(row, index, records, digest, date):
         out["JDM Match"] = "Shared domain — review" if shared_domains else "No match"
         out["JDM Note"] = " ".join(notes) or "Domain not found in the local JDM directory."
         return out
-    unique = defaultdict(list)
-    for i in ids:
-        unique[signature(records[i])].append(i)
-    if len(unique) != 1 or shared_domains:
+    variants = {signature(records[i]) for i in ids}
+    if len(variants) != 1 or shared_domains:
         out["JDM Match"] = "Ambiguous — review"
         out["JDM Match Type"] = "Multiple variants/uncertain match"
         notes.append("No deletion URL selected. Review candidates manually before making a decision.")
         out["JDM Note"] = " ".join(notes)
         return out
-    i = min(next(iter(unique.values())))
-    entry = records[i]
-    url, instruction, lang, difficulty, contact = payload(entry)
+    entry = records[min(ids)]
+    _, deletion_details = next(iter(variants))
+    url, instruction, lang, difficulty, contact = deletion_details
     kind = "Exact domain match" if all(k=="exact" for _,_,k in hits) else "Subdomain match"
     out["JDM Match"] = "Partial match — review" if misses else "Match"
     out["JDM Match Type"] = kind
@@ -332,14 +319,6 @@ def match_row(row, index, records, digest, date):
     notes.append("Account existence is not confirmed; verify deletion information before use.")
     out["JDM Note"] = " ".join(notes)
     return out
-
-def safe_cell(value):
-    # Protect only newly imported JDM data. Existing user data
-    # is deliberately left unchanged.
-    """Neutralise potential formula prefixes in newly imported JDM fields."""
-    if value and (value.lstrip().startswith(("=", "+", "-", "@")) or value.startswith(("\t", "\r", "\n"))):
-        return "'"+value
-    return value
 
 def read_csv(path):
     # AccountSweeper writes UTF-8 with BOM and semicolons. Also accept
@@ -358,17 +337,15 @@ def read_csv(path):
         if sep is None:
             raise ValueError(f"No supported domain column found: {path.name}. Expected {GROUP_HEADER!r} or {ORIGINAL_HEADER!r}.")
         f.seek(0)
-        reader = csv.reader(f, delimiter=sep, strict=True)
-        headers = next(reader)
+        reader = csv.DictReader(f, delimiter=sep, strict=True)
+        headers = reader.fieldnames
         if len(set(headers)) != len(headers) or any(not h for h in headers):
             raise ValueError(f"Duplicate or empty CSV header: {path.name}")
         rows = []
-        for n, values in enumerate(reader, 2):
-            if not values:
-                continue
-            if len(values) != len(headers):
+        for n, row in enumerate(reader, 2):
+            if None in row or None in row.values():
                 raise ValueError(f"Invalid column count in {path.name}, record {n}.")
-            rows.append(dict(zip(headers, values)))
+            rows.append(row)
     return headers, rows, sep
 
 _USE_CONFIG = object()
@@ -393,14 +370,6 @@ def prepare(path, index, records, digest, date, refresh=False, column_order=None
         for h in MANUAL_FIELDS:
             row.setdefault(h,"")
     return result_headers, rows, sep, summary
-
-def write_csv(path, headers, rows, sep):
-    # Create exclusively; do not overwrite existing files or symbolic links.
-    """Write a new CSV using the selected column order."""
-    with path.open("x", encoding="utf-8-sig", newline="") as f:
-        writer=csv.DictWriter(f, fieldnames=headers, delimiter=sep, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(rows)
 
 def run_enrichment(sources, output=JDM_OUTPUT_DIRECTORY, database=JDM_DATABASE_PATH, *, offline=False, refresh=False):
     """Enrich existing CSV files locally and write only new outputs."""
