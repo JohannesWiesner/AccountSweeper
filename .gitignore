@@ -4,6 +4,9 @@
 /*
 !/.gitignore
 !/README.md
+!/assets/
+/assets/*
+!/assets/logo.png
 !/LICENSE
 !/CHANGELOG.md
 !/CONTRIBUTING.md

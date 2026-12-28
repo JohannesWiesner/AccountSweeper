@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add the AccountSweeper logo to the README.
+- Use one argument parser for all three command-line entry points; retain the standalone commands and their offline self-tests.
+- Move synthetic fixtures and assertions into the unittest suite and add coverage for malformed CSV rows, equivalent JDM variants and formula protection.
+- Avoid allocating unused aggregation records for every message and remove unused per-category maximum scores.
+- Share domain validation, CSV writing and formula-prefix protection between discovery and enrichment, while keeping their distinct domain matching policies.
+- Simplify JDM variant matching and use the standard CSV dictionary reader with strict validation.
+
 - Fix a type-check regression that prevented automatic JustDeleteMe downloads when the local database was missing. Test the actual downloader with mocked HTTPS.
 
 - Automatically discover nonempty local MBOX files recursively from supplied directories, including extensionless mailboxes, and allow mixed file/directory inputs.

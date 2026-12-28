@@ -1,37 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Account Finder contributors
-"""AccountSweeper 0.5.0 — enrich local CSV files with JustDeleteMe.
-
-Examples:
-  python3 enrich_with_jdm.py results/account_candidates.csv
-  python3 enrich_with_jdm.py results/*.csv --database data/justdeleteme.json --output results_jdm
-  python3 enrich_with_jdm.py results_jdm/account_candidates_jdm.csv --refresh --output results_jdm_updated
-  python3 enrich_with_jdm.py --selftest
-
-Python standard library only. No account deletion or email transmission.
-When the local JDM file is missing, the public JSON file can be downloaded
-(only if configured). --offline disables the download.
-Source: https://github.com/jdm-contrib/jdm (MIT License).
-No JDM dataset is bundled in this repository.
-
-MIT License
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-"""
+"""Enrich local account CSV files with public JustDeleteMe deletion information."""
 import csv
 import hashlib
 import json
