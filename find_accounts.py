@@ -28,7 +28,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 """
-import argparse
 import csv
 import fnmatch
 import hashlib
@@ -503,118 +502,6 @@ def write_csv(path, rows):
         for row in rows:
             w.writerow(["'"+v if isinstance(v,str) and (v.lstrip().startswith(("=","+","-","@")) or v.startswith(("\t","\r","\n"))) else v for v in row])
 
-def selftest():
-    """Test recognition, deduplication, privacy and column order."""
-    import tempfile
-    import mailbox
-    from email.message import EmailMessage
-    examples = {
-        "DE":"Dein Konto wurde erstellt","EN":"Your account has been created",
-        "FR":"Votre compte a été créé","ES":"Tu cuenta ha sido creada",
-        "IT":"Il tuo account è stato creato","PT":"A sua conta foi criada",
-        "NL":"Je account is aangemaakt","PL":"Twoje konto zostało utworzone",
-        "TR":"Hesabınız oluşturuldu","SV":"Ditt konto har skapats","JA":"アカウントが作成されました"}
-    for lang,subject in examples.items():
-        ev,ls,hits=detect(subject,"")
-        assert "Registration completed" in hits and lang in ls,(lang,ev,ls)
-    # At least one typical phrase per category and language.
-    for lang,categories in SEARCH_PATTERNS.items():
-        for cat,phrases in categories.items():
-            if not phrases:
-                continue
-            example=phrases[0]
-            ev,ls,hits=detect(example,"")
-            assert cat in hits,(lang,cat,example,ev)
-    assert detect("Newsletter","Your account has been created")[0]["Registration completed"]<=20
-    assert domain_group("mail.example.com")=="example.com"
-    assert domain_group("news.example.co.uk")=="example.co.uk"
-    assert domain_group("mail.tenant.github.io")=="mail.tenant.github.io"
-    assert domain_group("other.example.com")=="other.example.com"
-    assert detect("Guest checkout order confirmation","")[0]["Order/invoice"]<=10
-    assert "Account closure reported" not in detect("Account deletion requested","")[0]
-    with tempfile.TemporaryDirectory() as d:
-        p=Path(d)
-        files=[p/"INBOX",p/"All Mail"]
-        data=[
-            ("accounts@example.com","Your account has been created","1","",False),
-            ("security.example@example.com","New login","2","",False),
-            ("robot@mail.example.com","Reset your password","3","",False),
-            ("robot@mail.example.com","Your account has been deleted","4","",False),
-            ("robot@guest.example","Guest checkout order confirmation","5","",False),
-            ("robot@news.example","Newsletter","6","Verify your email",True),
-            ("robot@foreign.example","アカウントが作成されました","7","",False),
-            ("robot@request.example","Account deletion requested","8","",False),
-        ]
-        for n,file in enumerate(files):
-            b=mailbox.mbox(file)
-            for sender,subject,mid,body,marketing in (data if n==0 else data[:2]):
-                m=EmailMessage()
-                m["From"]=sender; m["Subject"]=subject; m["Message-ID"]=f"<{mid}@test.example>"
-                m["Date"]="Wed, "+("25" if mid=="4" else "18")+" Dec 2024 12:00:00 +0000"
-                if marketing: m["List-Unsubscribe"]="<mailto:unsubscribe@example.com>"
-                m.set_content(body)
-                b.add(m)
-            b.close()
-        mapping = p/"services.csv"
-        mapping.write_text("Domain;Service\nexample.com;Example Service\n", encoding="utf-8")
-        assert read_labels(mapping)["example.com"] == "Example Service"
-        originals=[f.read_bytes() for f in files]
-        groups,raw,stats=analyze(files)
-        assert stats["duplicates"]==2 and stats["analysed"]==8 and not stats["read_errors"],stats
-        assert groups["example.com"]["n"]==4 and score(groups["example.com"])==95
-        assert status(groups["example.com"]).startswith("Account closure reported")
-        assert groups["example.com"]["kat"]["Password reset"]==1
-        assert score(groups["news.example"])<25
-        assert score(groups["guest.example"])<25
-        assert status(groups["request.example"]).startswith("Deletion request")
-        assert [f.read_bytes() for f in files]==originals
-        write_csv(p/"test.csv",csv_rows(groups,25,LABELS,output_columns=None,exclude_columns=[]))
-        rows=list(csv.DictReader((p/"test.csv").open(encoding="utf-8-sig"),delimiter=";"))
-        assert len(rows)==3,rows
-        assert rows[0]["Original Sender Domains"]=="example.com | mail.example.com"
-        # Change the order without losing values or columns.
-        custom = list(csv_rows(groups,25,LABELS,["Score","Notes"],output_columns=None,exclude_columns=[]))
-        assert custom[0][:2]==["Score","Notes"]
-        assert set(custom[0])==set(FINDER_FIELDS)
-        assert dict(zip(custom[0],custom[1]))["Original Sender Domains"]==rows[0]["Original Sender Domains"]
-        assert str(dict(zip(custom[0],custom[1]))["Score"])==rows[0]["Score"]
-        selected = list(csv_rows(groups,25,LABELS,output_columns=["Score","Service (Suggested)"],exclude_columns=[]))
-        assert selected[0]==["Score","Service (Suggested)"] and selected[1][0]==95
-        excluded = list(csv_rows(groups,25,LABELS,output_columns=None,exclude_columns=["Notes","Score"]))
-        assert set(excluded[0]) == set(FINDER_FIELDS)-{"Notes","Score"}
-        # A written CSV contains only the selected columns.
-        write_csv(p/"selected.csv",iter(selected))
-        with (p/"selected.csv").open(encoding="utf-8-sig",newline="") as f:
-            assert next(csv.reader(f,delimiter=";"))==selected[0]
-        for invalid_selection in ([],["Unknown column"],["Score","Score"]):
-            try:
-                list(csv_rows(groups,25,LABELS,output_columns=invalid_selection,exclude_columns=[]))
-                raise AssertionError("Invalid column selection accepted")
-            except ValueError:
-                pass
-        for invalid in (["Score","Score"],["Unknown column"]):
-            try:
-                list(csv_rows(groups,25,LABELS,invalid,output_columns=None,exclude_columns=[]))
-                raise AssertionError("Invalid column order accepted")
-            except ValueError:
-                pass
-    print("Self-test passed: 11 languages, grouping, deduplication, status, marketing, guest orders, CSV and unchanged source files.")
-
-def main(argv=None):
-    """Parse command-line arguments and run the local finder."""
-    parser=argparse.ArgumentParser(description=__doc__.split("MIT License:")[0],formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("mbox",nargs="*",type=Path,help="One or more MBOX files or directories (searched recursively)")
-    parser.add_argument("--output",type=Path,default=FINDER_OUTPUT_DIRECTORY,help=f"New output directory (default: {FINDER_OUTPUT_DIRECTORY})")
-    parser.add_argument("--mapping",type=Path,help="Optional local service mapping CSV (Domain;Service)")
-    parser.add_argument("--selftest",action="store_true",help="Run tests using synthetic email only")
-    args=parser.parse_args(argv)
-    if args.selftest:
-        selftest()
-        return 0
-    if not args.mbox:
-        parser.error("Provide at least one MBOX file or directory.")
-    return run_finder(args.mbox, args.output, args.mapping)
-
 def run_finder(paths, output=FINDER_OUTPUT_DIRECTORY, mapping=None, *, require_domain=False):
     """Discover and analyse local MBOX files, then write the three exports."""
     paths = [p.expanduser() for p in paths]
@@ -653,4 +540,6 @@ def run_finder(paths, output=FINDER_OUTPUT_DIRECTORY, mapping=None, *, require_d
     print("Note: heuristic results do not confirm accounts, languages or current status.")
     return 0
 if __name__=="__main__":
-    sys.exit(main())
+    from accountsweeper import main
+
+    sys.exit(main(mode="find"))

@@ -10,31 +10,49 @@ import sys
 from pathlib import Path
 
 
-def main(argv=None):
-    """Validate mode-specific options and dispatch to the existing workflows."""
+def main(argv=None, *, mode=None):
+    """Parse options once; the standalone scripts select a fixed workflow."""
     parser = argparse.ArgumentParser(
         description="Find forgotten online accounts and add account deletion information.",
-        allow_abbrev=False,
+        allow_abbrev=mode is not None,
         epilog="Examples: accountsweeper.py --all INBOX; accountsweeper.py --find INBOX; "
                "accountsweeper.py --enrich results/account_candidates.csv",
     )
-    modes = parser.add_mutually_exclusive_group(required=True)
-    modes.add_argument("--find", action="store_true", help="Analyse local MBOX files or recursively search directories.")
-    modes.add_argument("--enrich", action="store_true", help="Enrich one or more existing CSV files with JustDeleteMe.")
-    modes.add_argument("--all", action="store_true", help="Find MBOX files, analyse them and enrich the account candidates.")
-    parser.add_argument("inputs", nargs="+", type=Path, help="MBOX files or directories for --find/--all, CSV files for --enrich.")
+    if mode is None:
+        modes = parser.add_mutually_exclusive_group(required=True)
+        modes.add_argument("--find", action="store_true", help="Analyse local MBOX files or recursively search directories.")
+        modes.add_argument("--enrich", action="store_true", help="Enrich one or more existing CSV files with JustDeleteMe.")
+        modes.add_argument("--all", action="store_true", help="Find MBOX files, analyse them and enrich the account candidates.")
+    else:
+        parser.set_defaults(find=mode == "find", enrich=mode == "enrich", all=False)
+        parser.add_argument("--selftest", action="store_true", help="Run offline synthetic regression tests.")
+    parser.add_argument("inputs", nargs="+" if mode is None else "*", type=Path,
+                        help="MBOX files or directories for --find/--all, CSV files for --enrich.")
     parser.add_argument("--output", type=Path, help="Output directory (default: results for --find/--all; results_jdm for --enrich).")
-    parser.add_argument("--mapping", type=Path, help="Optional service mapping CSV for --find or --all (Domain;Service).")
-    parser.add_argument("--database", type=Path, help="Local JDM JSON file for --enrich or --all (default: data/justdeleteme.json).")
-    parser.add_argument("--offline", action="store_true", help="Disable JDM downloads; requires an existing database.")
-    parser.add_argument("--refresh", action="store_true", help="Recompute existing JDM fields in --enrich mode.")
-    parser.add_argument("--all-files", action="store_true", help="With --all, enrich all three finder exports instead of candidates only.")
+    parser.set_defaults(mapping=None, database=None, offline=False, refresh=False, all_files=False)
+    if mode != "enrich":
+        parser.add_argument("--mapping", type=Path, help="Optional service mapping CSV (Domain;Service).")
+    if mode != "find":
+        parser.add_argument("--database", type=Path, help="Local JDM JSON file (default: data/justdeleteme.json).")
+        parser.add_argument("--offline", action="store_true", help="Disable JDM downloads; requires an existing database.")
+        parser.add_argument("--refresh", action="store_true", help="Recompute existing JDM fields in --enrich mode.")
+    if mode is None:
+        parser.add_argument("--all-files", action="store_true", help="With --all, enrich all three finder exports instead of candidates only.")
 
     argv = sys.argv[1:] if argv is None else argv
-    if not argv:
+    if mode is None and not argv:
         parser.print_help()
         return 0
     args = parser.parse_args(argv)
+    if getattr(args, "selftest", False):
+        # Keep the existing CLI without embedding synthetic fixtures in runtime modules.
+        import unittest
+
+        pattern = "test_finder.py" if mode == "find" else "test_jdm.py"
+        tests = unittest.defaultTestLoader.discover(str(Path(__file__).parent / "tests"), pattern=pattern)
+        return 0 if unittest.TextTestRunner(verbosity=2).run(tests).wasSuccessful() else 1
+    if not args.inputs:
+        parser.error("Provide at least one input file or directory.")
 
     if args.mapping is not None and args.enrich:
         parser.error("--mapping requires --find or --all.")

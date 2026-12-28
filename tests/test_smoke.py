@@ -27,12 +27,9 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual(process.returncode, expected, process.stdout + process.stderr)
         return process.stdout + process.stderr
 
-    def test_account_discovery(self):
-        """Exercise synthetic MBOX parsing, scoring, grouping and CSV selection."""
+    def test_legacy_selftest_options(self):
+        """The old self-test commands still run the relocated suites."""
         self.run_script("find_accounts.py", "--selftest")
-
-    def test_justdeleteme(self):
-        """Exercise synthetic JDM matching, CSV preservation and mocked downloads."""
         self.run_script("enrich_with_jdm.py", "--selftest")
 
     def test_cli_options(self):
