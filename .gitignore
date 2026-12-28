@@ -4,6 +4,9 @@
 /*
 !/.gitignore
 !/README.md
+!/assets/
+/assets/*
+!/assets/logo.png
 !/LICENSE
 !/CHANGELOG.md
 !/CONTRIBUTING.md
@@ -17,6 +20,8 @@
 !/tests/
 /tests/*
 !/tests/test_smoke.py
+!/tests/test_finder.py
+!/tests/test_jdm.py
 !/.github/
 /.github/*
 !/.github/workflows/

@@ -24,10 +24,10 @@ synthetic MBOX messages or a minimal synthetic JustDeleteMe JSON record.
 Run the tests:
 
 ```bash
-python3 find_accounts.py --selftest
-python3 enrich_with_jdm.py --selftest
 python3 -m unittest discover -s tests -v
 ```
+
+The standalone `--selftest` commands also run their corresponding suites in `tests/`.
 
 Before committing, review `git status --short` and `git diff --cached --stat`.
 For a security-related issue, follow [SECURITY.md](SECURITY.md).

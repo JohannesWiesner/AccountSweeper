@@ -1,34 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Account Finder contributors
-"""AccountSweeper 0.5.0 — local, multilingual MBOX account discovery.
-Python standard library only. Never connects to an email server or modifies mail.
-
-Examples:
-  python3 find_accounts.py "/path/to/All Mail" --output results
-  python3 find_accounts.py INBOX "All Mail" --output results
-  python3 find_accounts.py "/path/to/mailboxes/" --output results
-  python3 find_accounts.py --selftest
-  python3 find_accounts.py INBOX --mapping data/services.csv --output results
-
-Custom service mappings: UTF-8 semicolon-separated CSV, columns Domain;Service.
-
-MIT License: Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files, to deal in the
-Software without restriction, including without limitation the rights to use,
-copy, modify, merge, publish, distribute, sublicense, and/or sell copies, and
-to permit persons to whom the Software is furnished to do so, subject to the
-following conditions: The above copyright notice and this permission notice
-shall be included in all copies or substantial portions of the Software.
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-"""
-import argparse
+"""Discover accounts in local, multilingual MBOX archives without modifying mail."""
 import csv
 import fnmatch
 import hashlib
@@ -38,7 +11,7 @@ import re
 import stat
 import sys
 import unicodedata
-from collections import Counter
+from collections import Counter, defaultdict
 from email import policy
 from email.parser import BytesParser
 from email.utils import getaddresses, parsedate_to_datetime
@@ -53,11 +26,13 @@ from config_finder import (
     MBOX_EXCLUDE_FILE_PATTERNS, MBOX_EXCLUDE_DIRECTORY_PATTERNS, MBOX_PROBE_LIMIT,
 )
 
-from utils import DOMAIN_PATTERN, select_columns
+from utils import (
+    DOMAIN_RE, GROUP_HEADER, ORIGINAL_HEADER, is_shared_domain,
+    normalize_domain, safe_cell, select_columns, write_csv,
+)
 
 VERSION = "0.5.0"
 FINDER_EXPORT_NAMES = ("account_candidates.csv", "all_sender_domains.csv", "all_domain_groups.csv")
-VALID_DOMAIN = re.compile(DOMAIN_PATTERN)
 # Scores are priorities, NOT probabilities.
 CATEGORIES = list(SCORES)
 
@@ -105,7 +80,7 @@ def domain_group(domain):
     if len(parts) <= root_size:
         return domain
     root = ".".join(parts[-root_size:])
-    if root in SHARED or any(domain.endswith("."+x) for x in SHARED):
+    if is_shared_domain(domain, SHARED):
         return domain
     return root if all(p in PREFIXES for p in parts[:-root_size]) else domain
 
@@ -303,12 +278,9 @@ def sender_domain(msg):
     """Extract and validate the first usable sender domain."""
     for _, addr in getaddresses([str(x) for x in msg.get_all("From",[])]):
         if "@" in addr:
-            try:
-                d = addr.rsplit("@",1)[1].strip().lower().rstrip(".").encode("idna").decode("ascii")
-            except UnicodeError:
-                continue
-            if VALID_DOMAIN.fullmatch(d):
-                return d
+            domain = normalize_domain(addr.rsplit("@", 1)[1])
+            if domain:
+                return domain
     return None
 
 def detect(subject,body,marketing=False):
@@ -346,7 +318,7 @@ def detect(subject,body,marketing=False):
 
 def new_row():
     """Initialise an empty statistics record for a sender."""
-    return {"n":0,"max":0,"points":{},"kat":Counter(),"strong_kat":set(),"domains":set(),"sources":set(),"langs":set(),
+    return {"n":0,"max":0,"kat":Counter(),"strong_kat":set(),"domains":set(),"sources":set(),"langs":set(),
             "first":"","last":"","registration":"","closure":"","active":"","closure_evidence":False,"request":False}
 
 def update(row, domain, source, date, evidence, langs, subject_hits):
@@ -355,8 +327,6 @@ def update(row, domain, source, date, evidence, langs, subject_hits):
     row["domains"].add(domain); row["sources"].add(source); row["langs"].update(langs)
     row["max"]=max(row["max"],max(evidence.values(),default=0))
     row["kat"].update(evidence.keys())
-    for k,v in evidence.items():
-        row["points"][k]=max(row["points"].get(k,0),v)
     row["strong_kat"].update(subject_hits.intersection(ACCOUNT))
     if date:
         row["first"]=min(row["first"] or date,date)
@@ -396,7 +366,10 @@ def status(row):
 
 def analyze(paths):
     """Analyse local MBOX files, deduplicate and group messages."""
-    groups, raw_domains, stats, seen = {},{},Counter(),set()
+    groups = defaultdict(new_row)
+    raw_domains = defaultdict(new_row)
+    stats = Counter()
+    seen = set()
     for index,path in enumerate(paths,1):
         # Number sources to distinguish same-named files without exporting private paths.
         source = str(index)
@@ -433,7 +406,7 @@ def analyze(paths):
                 except (ValueError,TypeError,OverflowError):
                     date=""
                 for data,k in ((groups,domain_group(domain)),(raw_domains,domain)):
-                    update(data.setdefault(k,new_row()),domain,source,date,evidence,langs,subject_hits)
+                    update(data[k],domain,source,date,evidence,langs,subject_hits)
                 stats["analysed"]+=1
             except Exception:
                 stats["read_errors"]+=1
@@ -449,38 +422,29 @@ def read_labels(path):
                 raise ValueError("Mapping file requires Domain;Service columns.")
             for row in reader:
                 d=row["Domain"].strip().lower()
-                if VALID_DOMAIN.fullmatch(d) and row["Service"].strip():
+                if DOMAIN_RE.fullmatch(d) and row["Service"].strip():
                     labels[d]=row["Service"].strip()
     return labels
 
 # Fixed data schema. Preferred order is configured in config_finder.py.
 FINDER_FIELDS = [
-    "Domain Group / Sender Domain","Service (Suggested)","Original Sender Domains","Score","Evidence Strength",
+    GROUP_HEADER,"Service (Suggested)",ORIGINAL_HEADER,"Score","Evidence Strength",
     "Messages","First Contact","Last Contact","First Registration Evidence (Subject)",
     "Last Closure Evidence (Subject)","Status Hint","Evidence Categories","Languages (Matched Patterns)",
     "Source File No.","Account Confirmed","Decision","Notes",
 ]
 
-_USE_CONFIG = object()
-
-def csv_rows(results, minimum, labels, column_order=None, output_columns=_USE_CONFIG, exclude_columns=_USE_CONFIG):
-    """Yield sorted CSV rows in the configured column order."""
-    columns = select_columns(
-        FINDER_FIELDS, FINDER_COLUMN_ORDER if column_order is None else column_order,
-        FINDER_OUTPUT_COLUMNS if output_columns is _USE_CONFIG else output_columns,
-        FINDER_EXCLUDE_COLUMNS if exclude_columns is _USE_CONFIG else exclude_columns,
-        strict=True,
-    )
-    yield columns
+def csv_rows(results, minimum, labels):
+    """Yield sorted, formula-protected records; column selection happens when writing."""
     for domain,row in sorted(results.items(),key=lambda x:(-score(x[1]),-x[1]["n"],x[0])):
         s=score(row)
         if s<minimum:
             continue
         strength="Strong" if s>=75 else "Moderate" if s>=40 else "Weak" if s else "No evidence"
         values = {
-            "Domain Group / Sender Domain": domain,
+            GROUP_HEADER: domain,
             "Service (Suggested)": labels.get(domain,labels.get(domain_group(domain),"")),
-            "Original Sender Domains": " | ".join(sorted(row["domains"])),
+            ORIGINAL_HEADER: " | ".join(sorted(row["domains"])),
             "Score": s,
             "Evidence Strength": strength,
             "Messages": row["n"],
@@ -494,126 +458,8 @@ def csv_rows(results, minimum, labels, column_order=None, output_columns=_USE_CO
             "Source File No.": " | ".join(sorted(row["sources"],key=int)),
             "Account Confirmed": "", "Decision": "", "Notes": "",
         }
-        yield [values[h] for h in columns]
+        yield {key: safe_cell(value) for key, value in values.items()}
 
-def write_csv(path, rows):
-    """Write a new UTF-8 CSV with formula-prefix protection."""
-    with path.open("x",encoding="utf-8-sig",newline="") as f:
-        w=csv.writer(f,delimiter=";")
-        for row in rows:
-            w.writerow(["'"+v if isinstance(v,str) and (v.lstrip().startswith(("=","+","-","@")) or v.startswith(("\t","\r","\n"))) else v for v in row])
-
-def selftest():
-    """Test recognition, deduplication, privacy and column order."""
-    import tempfile
-    import mailbox
-    from email.message import EmailMessage
-    examples = {
-        "DE":"Dein Konto wurde erstellt","EN":"Your account has been created",
-        "FR":"Votre compte a été créé","ES":"Tu cuenta ha sido creada",
-        "IT":"Il tuo account è stato creato","PT":"A sua conta foi criada",
-        "NL":"Je account is aangemaakt","PL":"Twoje konto zostało utworzone",
-        "TR":"Hesabınız oluşturuldu","SV":"Ditt konto har skapats","JA":"アカウントが作成されました"}
-    for lang,subject in examples.items():
-        ev,ls,hits=detect(subject,"")
-        assert "Registration completed" in hits and lang in ls,(lang,ev,ls)
-    # At least one typical phrase per category and language.
-    for lang,categories in SEARCH_PATTERNS.items():
-        for cat,phrases in categories.items():
-            if not phrases:
-                continue
-            example=phrases[0]
-            ev,ls,hits=detect(example,"")
-            assert cat in hits,(lang,cat,example,ev)
-    assert detect("Newsletter","Your account has been created")[0]["Registration completed"]<=20
-    assert domain_group("mail.example.com")=="example.com"
-    assert domain_group("news.example.co.uk")=="example.co.uk"
-    assert domain_group("mail.tenant.github.io")=="mail.tenant.github.io"
-    assert domain_group("other.example.com")=="other.example.com"
-    assert detect("Guest checkout order confirmation","")[0]["Order/invoice"]<=10
-    assert "Account closure reported" not in detect("Account deletion requested","")[0]
-    with tempfile.TemporaryDirectory() as d:
-        p=Path(d)
-        files=[p/"INBOX",p/"All Mail"]
-        data=[
-            ("accounts@example.com","Your account has been created","1","",False),
-            ("security.example@example.com","New login","2","",False),
-            ("robot@mail.example.com","Reset your password","3","",False),
-            ("robot@mail.example.com","Your account has been deleted","4","",False),
-            ("robot@guest.example","Guest checkout order confirmation","5","",False),
-            ("robot@news.example","Newsletter","6","Verify your email",True),
-            ("robot@foreign.example","アカウントが作成されました","7","",False),
-            ("robot@request.example","Account deletion requested","8","",False),
-        ]
-        for n,file in enumerate(files):
-            b=mailbox.mbox(file)
-            for sender,subject,mid,body,marketing in (data if n==0 else data[:2]):
-                m=EmailMessage()
-                m["From"]=sender; m["Subject"]=subject; m["Message-ID"]=f"<{mid}@test.example>"
-                m["Date"]="Wed, "+("25" if mid=="4" else "18")+" Dec 2024 12:00:00 +0000"
-                if marketing: m["List-Unsubscribe"]="<mailto:unsubscribe@example.com>"
-                m.set_content(body)
-                b.add(m)
-            b.close()
-        mapping = p/"services.csv"
-        mapping.write_text("Domain;Service\nexample.com;Example Service\n", encoding="utf-8")
-        assert read_labels(mapping)["example.com"] == "Example Service"
-        originals=[f.read_bytes() for f in files]
-        groups,raw,stats=analyze(files)
-        assert stats["duplicates"]==2 and stats["analysed"]==8 and not stats["read_errors"],stats
-        assert groups["example.com"]["n"]==4 and score(groups["example.com"])==95
-        assert status(groups["example.com"]).startswith("Account closure reported")
-        assert groups["example.com"]["kat"]["Password reset"]==1
-        assert score(groups["news.example"])<25
-        assert score(groups["guest.example"])<25
-        assert status(groups["request.example"]).startswith("Deletion request")
-        assert [f.read_bytes() for f in files]==originals
-        write_csv(p/"test.csv",csv_rows(groups,25,LABELS,output_columns=None,exclude_columns=[]))
-        rows=list(csv.DictReader((p/"test.csv").open(encoding="utf-8-sig"),delimiter=";"))
-        assert len(rows)==3,rows
-        assert rows[0]["Original Sender Domains"]=="example.com | mail.example.com"
-        # Change the order without losing values or columns.
-        custom = list(csv_rows(groups,25,LABELS,["Score","Notes"],output_columns=None,exclude_columns=[]))
-        assert custom[0][:2]==["Score","Notes"]
-        assert set(custom[0])==set(FINDER_FIELDS)
-        assert dict(zip(custom[0],custom[1]))["Original Sender Domains"]==rows[0]["Original Sender Domains"]
-        assert str(dict(zip(custom[0],custom[1]))["Score"])==rows[0]["Score"]
-        selected = list(csv_rows(groups,25,LABELS,output_columns=["Score","Service (Suggested)"],exclude_columns=[]))
-        assert selected[0]==["Score","Service (Suggested)"] and selected[1][0]==95
-        excluded = list(csv_rows(groups,25,LABELS,output_columns=None,exclude_columns=["Notes","Score"]))
-        assert set(excluded[0]) == set(FINDER_FIELDS)-{"Notes","Score"}
-        # A written CSV contains only the selected columns.
-        write_csv(p/"selected.csv",iter(selected))
-        with (p/"selected.csv").open(encoding="utf-8-sig",newline="") as f:
-            assert next(csv.reader(f,delimiter=";"))==selected[0]
-        for invalid_selection in ([],["Unknown column"],["Score","Score"]):
-            try:
-                list(csv_rows(groups,25,LABELS,output_columns=invalid_selection,exclude_columns=[]))
-                raise AssertionError("Invalid column selection accepted")
-            except ValueError:
-                pass
-        for invalid in (["Score","Score"],["Unknown column"]):
-            try:
-                list(csv_rows(groups,25,LABELS,invalid,output_columns=None,exclude_columns=[]))
-                raise AssertionError("Invalid column order accepted")
-            except ValueError:
-                pass
-    print("Self-test passed: 11 languages, grouping, deduplication, status, marketing, guest orders, CSV and unchanged source files.")
-
-def main(argv=None):
-    """Parse command-line arguments and run the local finder."""
-    parser=argparse.ArgumentParser(description=__doc__.split("MIT License:")[0],formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("mbox",nargs="*",type=Path,help="One or more MBOX files or directories (searched recursively)")
-    parser.add_argument("--output",type=Path,default=FINDER_OUTPUT_DIRECTORY,help=f"New output directory (default: {FINDER_OUTPUT_DIRECTORY})")
-    parser.add_argument("--mapping",type=Path,help="Optional local service mapping CSV (Domain;Service)")
-    parser.add_argument("--selftest",action="store_true",help="Run tests using synthetic email only")
-    args=parser.parse_args(argv)
-    if args.selftest:
-        selftest()
-        return 0
-    if not args.mbox:
-        parser.error("Provide at least one MBOX file or directory.")
-    return run_finder(args.mbox, args.output, args.mapping)
 
 def run_finder(paths, output=FINDER_OUTPUT_DIRECTORY, mapping=None, *, require_domain=False):
     """Discover and analyse local MBOX files, then write the three exports."""
@@ -624,11 +470,11 @@ def run_finder(paths, output=FINDER_OUTPUT_DIRECTORY, mapping=None, *, require_d
         if dest.exists() or dest.is_symlink():
             raise ValueError("Output directory already exists. Choose a new name.")
         columns = select_columns(FINDER_FIELDS,FINDER_COLUMN_ORDER,FINDER_OUTPUT_COLUMNS,FINDER_EXCLUDE_COLUMNS,strict=True)
-        if not {"Domain Group / Sender Domain","Original Sender Domains"}.intersection(columns):
+        if not {GROUP_HEADER,ORIGINAL_HEADER}.intersection(columns):
             if require_domain:
                 raise ValueError("The full workflow needs a domain column in FINDER_OUTPUT_COLUMNS. Check config_finder.py.")
             print("Warning: without a domain column, this CSV cannot be enriched with JDM later.",file=sys.stderr)
-        elif "Original Sender Domains" not in columns:
+        elif ORIGINAL_HEADER not in columns:
             print("Note: without original sender domains, later JDM matching may be less precise.",file=sys.stderr)
         labels=read_labels(mapping.expanduser() if mapping else None)
         paths=discover_mbox_files(paths)
@@ -637,9 +483,9 @@ def run_finder(paths, output=FINDER_OUTPUT_DIRECTORY, mapping=None, *, require_d
             print(f"  {index}: {str(path)!r}", flush=True)
         groups,raw,stats=analyze(paths)
         dest.mkdir(parents=True,exist_ok=False)
-        write_csv(dest/FINDER_EXPORT_NAMES[0],csv_rows(groups,25,labels))
-        write_csv(dest/FINDER_EXPORT_NAMES[1],csv_rows(raw,0,labels))
-        write_csv(dest/FINDER_EXPORT_NAMES[2],csv_rows(groups,0,labels))
+        write_csv(dest/FINDER_EXPORT_NAMES[0], columns, csv_rows(groups, 25, labels))
+        write_csv(dest/FINDER_EXPORT_NAMES[1], columns, csv_rows(raw, 0, labels))
+        write_csv(dest/FINDER_EXPORT_NAMES[2], columns, csv_rows(groups, 0, labels))
     except (OSError,ValueError) as e:
         print(f"Error: {e}",file=sys.stderr)
         return 1
@@ -653,4 +499,6 @@ def run_finder(paths, output=FINDER_OUTPUT_DIRECTORY, mapping=None, *, require_d
     print("Note: heuristic results do not confirm accounts, languages or current status.")
     return 0
 if __name__=="__main__":
-    sys.exit(main())
+    from accountsweeper import main
+
+    sys.exit(main(mode="find"))

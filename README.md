@@ -1,5 +1,7 @@
 # AccountSweeper
 
+![AccountSweeper — find forgotten accounts and review deletion options](assets/logo.png)
+
 Find forgotten online accounts in your email archives and make closing them easier, without uploading your mailbox.
 
 AccountSweeper is a free, open-source Python tool for reducing your digital footprint. It identifies account-related emails and adds deletion links and instructions from [JustDeleteMe](https://justdeleteme.xyz/).
